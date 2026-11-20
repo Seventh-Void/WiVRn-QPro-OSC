@@ -66,6 +66,7 @@ class system
 	passthrough_type passthrough;
 	body_tracker_type body_tracker;
 	face_tracker_type face_tracker;
+	XrViewConfigurationView stereo_view_;
 
 public:
 	system() = default;
@@ -85,6 +86,7 @@ public:
 	XrSystemProperties properties() const;
 	XrSystemHandTrackingPropertiesEXT hand_tracking_properties() const;
 	XrSystemEyeGazeInteractionPropertiesEXT eye_gaze_interaction_properties() const;
+	XrSystemFoveationEyeTrackedPropertiesMETA foveation_eye_tracked_properties() const;
 	XrSystemUserPresencePropertiesEXT user_presence_properties() const;
 	XrSystemFaceTrackingPropertiesANDROID android_face_tracking_properties() const;
 	XrSystemFaceTrackingProperties2FB fb_face_tracking2_properties() const;
@@ -92,6 +94,7 @@ public:
 	XrSystemBodyTrackingPropertiesFB fb_body_tracking_properties() const;
 	XrSystemPropertiesBodyTrackingFullBodyMETA meta_body_tracking_properties() const;
 	XrSystemBodyTrackingPropertiesBD bd_body_tracking_properties() const;
+	XrSystemBoundaryVisibilityPropertiesMETA boundary_visibility_properties() const;
 
 	bool hand_tracking_supported() const;
 	bool hand_mesh_fb_supported() const;
@@ -104,6 +107,10 @@ public:
 	vk::raii::Device create_device(vk::raii::PhysicalDevice & pdev, vk::DeviceCreateInfo & create_info) const;
 
 	std::vector<XrViewConfigurationType> view_configurations() const;
+	const XrViewConfigurationView & stereo_view() const
+	{
+		return stereo_view_;
+	}
 	XrViewConfigurationProperties view_configuration_properties(XrViewConfigurationType) const;
 	std::vector<XrViewConfigurationView> view_configuration_views(XrViewConfigurationType) const;
 	std::vector<XrEnvironmentBlendMode> environment_blend_modes(XrViewConfigurationType) const;

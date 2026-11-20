@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "battery.h"
 #ifdef __ANDROID__
 #include "android/hid.h"
 #include <android_native_app_glue.h>
@@ -131,6 +132,8 @@ private:
 	std::vector<std::pair<XrPath, xr::space>> generic_trackers;
 
 	bool eye_gaze_supported = false;
+	bool foveation_center_supported = false;
+	bool foveation_vulkan_supported = false;
 
 	bool openxr_post_processing_supported = false;
 
@@ -146,6 +149,7 @@ private:
 	std::filesystem::path cache_path;
 
 	std::shared_ptr<wifi_lock> wifi;
+	std::optional<battery> battery_monitor;
 
 	std::mutex server_intent_mutex;
 	std::optional<wivrn_discover::service> server_intent;
@@ -187,8 +191,6 @@ private:
 	vk::raii::DebugReportCallbackEXT debug_report_callback = nullptr;
 #endif
 
-	void set_server_uri(std::string uri);
-
 public:
 	using singleton<application>::instance;
 	application(application_info info);
@@ -213,6 +215,8 @@ public:
 		return instance().input_handler;
 	}
 #endif
+
+	void set_server_uri(std::string uri);
 
 	static bool is_session_running()
 	{
@@ -276,6 +280,8 @@ public:
 		return std::make_pair(position, orientation);
 	}
 
+	std::optional<XrQuaternionf> locate_gaze(XrTime time);
+
 	void run();
 
 	static void push_scene(std::shared_ptr<scene>);
@@ -310,6 +316,12 @@ public:
 	static wifi_lock & get_wifi_lock()
 	{
 		return *instance().wifi;
+	}
+
+	static battery & get_battery_monitor()
+	{
+		assert(instance().battery_monitor);
+		return *instance().battery_monitor;
 	}
 
 #ifdef __ANDROID__
@@ -405,6 +417,16 @@ public:
 	static bool get_eye_gaze_supported()
 	{
 		return instance().eye_gaze_supported;
+	}
+
+	static bool get_foveation_center_supported()
+	{
+		return instance().foveation_center_supported;
+	}
+
+	static bool get_foveation_vulkan_supported()
+	{
+		return instance().foveation_vulkan_supported;
 	}
 
 	static bool get_openxr_post_processing_supported()

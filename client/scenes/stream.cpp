@@ -36,10 +36,12 @@
 #include "decoder/shard_accumulator.h"
 #include "inplace_vector.hpp"
 #include "spdlog/spdlog.h"
+#include "utils/i18n.h"
 #include "utils/named_thread.h"
 #include "utils/ranges.h"
 #include "wivrn_packets.h"
 #include <algorithm>
+#include <cmath>
 #include <mutex>
 #include <ranges>
 #include <thread>
@@ -55,13 +57,29 @@ using namespace beman::inplace_vector;
 
 // clang-format off
 static const std::unordered_map<std::string, device_id> device_ids = {
-	{"/user/hand/left/input/x/click",             device_id::X_CLICK},
-	{"/user/hand/left/input/x/touch",             device_id::X_TOUCH},
-	{"/user/hand/left/input/y/click",             device_id::Y_CLICK},
-	{"/user/hand/left/input/y/touch",             device_id::Y_TOUCH},
-	{"/user/hand/left/input/menu/click",          device_id::MENU_CLICK},
+	{"/user/hand/left/input/dpad_up/click",       device_id::DPAD_UP_CLICK},
+	{"/user/hand/left/input/dpad_up/touch",       device_id::DPAD_UP_TOUCH},
+	{"/user/hand/left/input/dpad_left/click",     device_id::DPAD_LEFT_CLICK},
+	{"/user/hand/left/input/dpad_left/touch",     device_id::DPAD_LEFT_TOUCH},
+	{"/user/hand/left/input/dpad_down/click",     device_id::LEFT_X_CLICK},
+	{"/user/hand/left/input/dpad_down/touch",     device_id::LEFT_X_TOUCH},
+	{"/user/hand/left/input/dpad_right/click",    device_id::LEFT_Y_CLICK},
+	{"/user/hand/left/input/dpad_right/touch",    device_id::LEFT_Y_TOUCH},
+	{"/user/hand/left/input/x/click",             device_id::LEFT_X_CLICK},
+	{"/user/hand/left/input/x/touch",             device_id::LEFT_X_TOUCH},
+	{"/user/hand/left/input/y/click",             device_id::LEFT_Y_CLICK},
+	{"/user/hand/left/input/y/touch",             device_id::LEFT_Y_TOUCH},
+	{"/user/hand/left/input/view/click",          device_id::LEFT_MENU_CLICK},
+	{"/user/hand/left/input/view/touch",          device_id::LEFT_MENU_TOUCH},
+	{"/user/hand/left/input/menu/click",          device_id::LEFT_MENU_CLICK},
+	{"/user/hand/left/input/menu/touch",          device_id::LEFT_MENU_TOUCH},
+	{"/user/hand/left/input/system/click",        device_id::LEFT_SYSTEM_CLICK},
+	{"/user/hand/left/input/system/touch",        device_id::LEFT_SYSTEM_TOUCH},
+	{"/user/hand/left/input/bumper/click",        device_id::LEFT_BUMPER_CLICK},
+	{"/user/hand/left/input/bumper/touch",        device_id::LEFT_BUMPER_TOUCH},
 	{"/user/hand/left/input/squeeze/click",       device_id::LEFT_SQUEEZE_CLICK},
 	{"/user/hand/left/input/squeeze/force",       device_id::LEFT_SQUEEZE_FORCE},
+	{"/user/hand/left/input/squeeze/touch",       device_id::LEFT_SQUEEZE_TOUCH},
 	{"/user/hand/left/input/squeeze/value",       device_id::LEFT_SQUEEZE_VALUE},
 	{"/user/hand/left/input/trigger/value",       device_id::LEFT_TRIGGER_VALUE},
 	{"/user/hand/left/input/trigger/click",       device_id::LEFT_TRIGGER_CLICK},
@@ -94,9 +112,19 @@ static const std::unordered_map<std::string, device_id> device_ids = {
 	{"/user/hand/right/input/a/touch",             device_id::A_TOUCH},
 	{"/user/hand/right/input/b/click",             device_id::B_CLICK},
 	{"/user/hand/right/input/b/touch",             device_id::B_TOUCH},
-	{"/user/hand/right/input/system/click",        device_id::SYSTEM_CLICK},
+	{"/user/hand/right/input/x/click",             device_id::RIGHT_X_CLICK},
+	{"/user/hand/right/input/x/touch",             device_id::RIGHT_X_TOUCH},
+	{"/user/hand/right/input/y/click",             device_id::RIGHT_Y_CLICK},
+	{"/user/hand/right/input/y/touch",             device_id::RIGHT_Y_TOUCH},
+	{"/user/hand/right/input/menu/click",          device_id::RIGHT_MENU_CLICK},
+	{"/user/hand/right/input/menu/touch",          device_id::RIGHT_MENU_TOUCH},
+	{"/user/hand/right/input/system/click",        device_id::RIGHT_SYSTEM_CLICK},
+	{"/user/hand/right/input/system/touch",        device_id::RIGHT_SYSTEM_TOUCH},
+	{"/user/hand/right/input/bumper/click",        device_id::RIGHT_BUMPER_CLICK},
+	{"/user/hand/right/input/bumper/touch",        device_id::RIGHT_BUMPER_TOUCH},
 	{"/user/hand/right/input/squeeze/click",       device_id::RIGHT_SQUEEZE_CLICK},
 	{"/user/hand/right/input/squeeze/force",       device_id::RIGHT_SQUEEZE_FORCE},
+	{"/user/hand/right/input/squeeze/touch",       device_id::RIGHT_SQUEEZE_TOUCH},
 	{"/user/hand/right/input/squeeze/value",       device_id::RIGHT_SQUEEZE_VALUE},
 	{"/user/hand/right/input/trigger/value",       device_id::RIGHT_TRIGGER_VALUE},
 	{"/user/hand/right/input/trigger/click",       device_id::RIGHT_TRIGGER_CLICK},
@@ -175,11 +203,12 @@ static const std::array supported_depth_formats{
 
 scenes::stream::stream(std::string server_name, scene & parent_scene) :
         scene_impl<stream>(supported_color_formats, supported_depth_formats, parent_scene),
-        apps{*this, std::move(server_name)}
+        apps{*this, std::move(server_name)},
+        foveation_center{instance, system, session, device, commandpool, queue, swapchain_format}
 {
-	auto views = system.view_configuration_views(viewconfig);
-	width = views[0].recommendedImageRectWidth;
-	height = views[0].recommendedImageRectHeight;
+	const auto & view = system.stereo_view();
+	width = view.recommendedImageRectWidth;
+	height = view.recommendedImageRectHeight;
 }
 
 static from_headset::visibility_mask_changed::masks get_visibility_mask(xr::instance & inst, xr::session & session, int view)
@@ -222,22 +251,10 @@ std::shared_ptr<scenes::stream> scenes::stream::create(std::unique_ptr<wivrn_ses
 		        .variant = application::get_messages_info().variant,
 		};
 
-		{
-			auto [flags, views] = self->session.locate_views(
-			        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,
-			        self->instance.now(),
-			        application::space(xr::spaces::view));
-
-			assert(views.size() == info.fov.size());
-
-			for (auto [i, j]: std::views::zip(views, info.fov))
-				j = i.fov;
-		}
-
 		const auto & config = application::get_config();
 
 		{
-			auto view = self->system.view_configuration_views(self->viewconfig)[0];
+			auto view = self->system.stereo_view();
 			view = application::get_hmd_traits().override_view(view);
 
 			info.render_eye_width = view.recommendedImageRectWidth * config.resolution_scale;
@@ -269,6 +286,7 @@ std::shared_ptr<scenes::stream> scenes::stream::create(std::unique_ptr<wivrn_ses
 		info.settings.mirror_gamepad = config.forward_gamepad;
 		info.settings.enabled_body_parts = config.body_part_mask;
 
+		info.battery_status = self->instance.has_extension(XR_EXT_INTERACTION_PROFILE_BATTERY_STATE_DISPLAY_EXTENSION_NAME);
 		info.hand_tracking = config.check_feature(feature::hand_tracking);
 		info.eye_gaze = config.check_feature(feature::eye_gaze);
 
@@ -330,7 +348,8 @@ std::shared_ptr<scenes::stream> scenes::stream::create(std::unique_ptr<wivrn_ses
 
 		if (config.codec)
 		{
-			info.supported_codecs = {*config.codec};
+			const bool supports_10bit = decoder::supports_10bit(*config.codec);
+			info.supported_codecs = {{.codec = *config.codec, .supports_10bit = supports_10bit}};
 			switch (*config.codec)
 			{
 				case h264:
@@ -338,11 +357,13 @@ std::shared_ptr<scenes::stream> scenes::stream::create(std::unique_ptr<wivrn_ses
 					break;
 				case h265:
 				case av1:
-					info.bit_depth = config.bit_depth;
+					info.bit_depth = supports_10bit ? config.bit_depth : 8;
 			}
 		}
 		else
+		{
 			info.supported_codecs = decoder::supported_codecs();
+		}
 
 		return info;
 	}());
@@ -369,20 +390,6 @@ std::shared_ptr<scenes::stream> scenes::stream::create(std::unique_ptr<wivrn_ses
 				spdlog::warn("Failed to get visibility mask: ", e.what());
 			}
 		}
-	}
-
-	{
-		const auto & config = application::get_config();
-		self->override_foveation_enable = config.override_foveation_enable;
-		self->override_foveation_pitch = config.override_foveation_pitch;
-		self->override_foveation_distance = config.override_foveation_distance;
-
-		if (self->override_foveation_enable)
-			self->network_session->send_control(from_headset::override_foveation_center{
-			        .enabled = self->override_foveation_enable,
-			        .pitch = self->override_foveation_pitch,
-			        .distance = self->override_foveation_distance,
-			});
 	}
 
 	self->network_thread = utils::named_thread("network_thread", &stream::process_packets, self.get());
@@ -558,8 +565,10 @@ void scenes::stream::on_focused()
 		}
 	}
 
-	plots_toggle_1 = get_action("plots_toggle_1").first;
-	plots_toggle_2 = get_action("plots_toggle_2").first;
+	menu_chord.a = get_action("menu_toggle_1").first;
+	menu_chord.b = get_action("menu_toggle_2").first;
+	gamepad_chord.a = get_action("gamepad_mode_1").first;
+	gamepad_chord.b = get_action("gamepad_mode_2").first;
 	recenter_left = get_action("recenter_left").first;
 	recenter_right = get_action("recenter_right").first;
 	gui_distance_left = get_action("gui_distance_left").first;
@@ -876,9 +885,34 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		}
 	}
 
-	session.begin_frame();
+	// Search for frame with desired display time on all decoders
+	// If no such frame exists, use the latest frame for each decoder
+	current_blit_handles = common_frame(frame_state.predictedDisplayTime);
+	std::array<XrPosef, view_count> pose;
+	std::array<XrFovf, view_count> fov{};
+	std::array<bool, view_count> valid_fov{};
+	std::array<wivrn::to_headset::foveation_parameter, view_count> foveation;
+	std::array<XrExtent2Di, view_count> extents;
+	int32_t max_width = 0;
+	int32_t max_height = 0;
+	for (size_t i = 0; i < view_count; ++i)
+	{
+		auto & blit_handle = current_blit_handles[i];
+		if (!blit_handle)
+			continue;
 
-	std::array<int, view_count> image_indices;
+		fov[i] = blit_handle->view_info.fov[i];
+		valid_fov[i] = true;
+		foveation[i] = blit_handle->view_info.foveation[i];
+		extents[i] = stream_defoveator::defoveated_size(foveation[i]);
+		max_width = std::max(max_width, extents[i].width);
+		max_height = std::max(max_height, extents[i].height);
+	}
+
+	if (max_width > 0 and max_height > 0)
+		ensure_swapchain(foveation_center.is_cropped(fov, valid_fov), max_width, max_height);
+
+	session.begin_frame();
 
 #if WIVRN_FEATURE_RENDERDOC
 	renderdoc_begin(*vk_instance);
@@ -893,13 +927,8 @@ void scenes::stream::render(const XrFrameState & frame_state)
 	command_buffer.resetQueryPool(*query_pool, 0, size_gpu_timestamps);
 	command_buffer.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *query_pool, 0);
 
-	// Search for frame with desired display time on all decoders
-	// If no such frame exists, use the latest frame for each decoder
-	current_blit_handles = common_frame(frame_state.predictedDisplayTime);
-	std::array<XrPosef, view_count> pose;
-	std::array<XrFovf, view_count> fov;
-	std::array<wivrn::to_headset::foveation_parameter, view_count> foveation;
 	bool use_alpha = false;
+	auto now = instance.now();
 
 	std::array<stream_defoveator::input, view_count> images;
 	for (size_t i = 0; i < view_count + use_alpha; ++i)
@@ -912,7 +941,7 @@ void scenes::stream::render(const XrFrameState & frame_state)
 			continue;
 		}
 
-		blit_handle->feedback.blitted = instance.now();
+		blit_handle->feedback.blitted = now;
 		if (blit_handle->feedback.blitted - blit_handle->feedback.received_from_decoder > 1'000'000'000)
 			set_state(state::stalled);
 		++blit_handle->feedback.times_displayed;
@@ -920,7 +949,37 @@ void scenes::stream::render(const XrFrameState & frame_state)
 
 		use_alpha = blit_handle->view_info.alpha;
 
-		if (blit_handle->current_layout == vk::ImageLayout::eUndefined)
+#if WIVRN_USE_V4L2
+		if (blit_handle->foreign_queue_family != vk::QueueFamilyIgnored)
+		{
+			// decoder completed its write before handing us this image
+			// acquire ownership from the external media engine before sampling it
+			vk::ImageMemoryBarrier barrier{
+			        .srcAccessMask = vk::AccessFlagBits::eNone,
+			        .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+			        .oldLayout = blit_handle->current_layout,
+			        .newLayout = vk::ImageLayout::eGeneral,
+			        .srcQueueFamilyIndex = blit_handle->foreign_queue_family,
+			        .dstQueueFamilyIndex = queue_family_index,
+			        .image = blit_handle->image,
+			        .subresourceRange = {
+			                .aspectMask = vk::ImageAspectFlagBits::eColor,
+			                .levelCount = 1,
+			                .layerCount = 1,
+			        },
+			};
+
+			command_buffer.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe,
+			                               vk::PipelineStageFlagBits::eFragmentShader,
+			                               {},
+			                               {},
+			                               {},
+			                               barrier);
+			blit_handle->current_layout = vk::ImageLayout::eGeneral;
+		}
+		else
+#endif
+		        if (blit_handle->current_layout == vk::ImageLayout::eUndefined)
 		{
 			vk::ImageMemoryBarrier barrier{
 			        .srcAccessMask = vk::AccessFlagBits::eNone,
@@ -981,42 +1040,18 @@ void scenes::stream::render(const XrFrameState & frame_state)
 	    std::ranges::any_of(current_blit_handles, [](const auto & h) { return h and h->feedback.times_displayed < 2; }) or
 	    is_gui_interactable())
 	{
-		XrExtent2Di extents[view_count];
-		{
-			int32_t max_width = 0;
-			int32_t max_height = 0;
-			for (size_t i = 0; i < view_count; ++i)
-			{
-				extents[i] = stream_defoveator::defoveated_size(foveation[i]);
-				max_width = std::max(max_width, extents[i].width);
-				max_height = std::max(max_height, extents[i].height);
-			}
-			if (not swapchain)
-				setup_reprojection_swapchain(max_width, max_height);
-			else if (swapchain.width() < max_width or swapchain.height() < max_height)
-			{
-				// If the defoveated image is larger than the swapchain, try to reallocate one
-				try
-				{
-					spdlog::info("Recreating swapchain, from {}x{} to {}x{}",
-					             swapchain.width(),
-					             swapchain.height(),
-					             max_width,
-					             max_height);
-					setup_reprojection_swapchain(max_width, max_height);
-				}
-				catch (std::exception & e)
-				{
-					spdlog::warn("failed to increase swapchain size");
-					for (size_t i = 0; i < view_count; ++i)
-					{
-						extents[i].width = std::min(extents[i].width, swapchain.width());
-						extents[i].height = std::min(extents[i].height, swapchain.height());
-					}
-				}
-			}
-		}
 		assert(swapchain);
+
+		// Swapchains only recreated when switching between cropped/full
+		// Otherwise we clamp and resize the existing one
+		for (size_t i = 0; i < view_count; ++i)
+		{
+			extents[i].width = std::min(extents[i].width, swapchain.width());
+			extents[i].height = std::min(extents[i].height, swapchain.height());
+		}
+
+		foveation_center.update(fov, valid_fov, swapchain, frame_state.predictedDisplayTime);
+
 		// defoveate the image, apply scale/bias
 		int image_index = swapchain.acquire();
 		swapchain.wait();
@@ -1049,6 +1084,41 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		                      {scale, scale, scale, 1.},
 		                      {bias, bias, bias, 0.},
 		                      image_index);
+
+#if WIVRN_USE_V4L2
+		// the blit handles keep CAPTURE buffers alive until this cmd buffer's fence has completed
+		inplace_vector<vk::ImageMemoryBarrier, decoder_count> foreign_release_barriers;
+		for (const auto & handle: current_blit_handles)
+		{
+			if (handle && handle->foreign_queue_family != vk::QueueFamilyIgnored)
+			{
+				foreign_release_barriers.push_back({
+				        .srcAccessMask = vk::AccessFlagBits::eShaderRead,
+				        .dstAccessMask = vk::AccessFlagBits::eNone,
+				        .oldLayout = handle->current_layout,
+				        .newLayout = vk::ImageLayout::eGeneral,
+				        .srcQueueFamilyIndex = queue_family_index,
+				        .dstQueueFamilyIndex = handle->foreign_queue_family,
+				        .image = handle->image,
+				        .subresourceRange = {
+				                .aspectMask = vk::ImageAspectFlagBits::eColor,
+				                .levelCount = 1,
+				                .layerCount = 1,
+				        },
+				});
+				handle->current_layout = vk::ImageLayout::eGeneral;
+			}
+		}
+		if (!foreign_release_barriers.empty())
+		{
+			command_buffer.pipelineBarrier(vk::PipelineStageFlagBits::eFragmentShader,
+			                               vk::PipelineStageFlagBits::eBottomOfPipe,
+			                               {},
+			                               {},
+			                               {},
+			                               foreign_release_barriers);
+		}
+#endif
 
 		command_buffer.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *query_pool, 1);
 
@@ -1090,6 +1160,10 @@ void scenes::stream::render(const XrFrameState & frame_state)
 			session.disable_passthrough();
 
 		render_start(use_alpha, frame_state.predictedDisplayTime);
+
+		// full-FOV dummy layer for Meta foveation, used when cropping FOV
+		if (auto layer = foveation_center.get_layer())
+			add_projection_layer(layer->flags, layer->space, layer->views);
 
 		// Add the layer with the streamed content
 		std::array<XrCompositionLayerProjectionView, view_count> layer_view;
@@ -1141,7 +1215,8 @@ void scenes::stream::render(const XrFrameState & frame_state)
 	{
 		// Keep a copy of the feedback packets as they can be modified if they're encrypted
 		inplace_vector<from_headset::feedback, decoder_count> feedbacks;
-		inplace_vector<serialization_packet, decoder_count> packets;
+		// +1 for optional foveation packet
+		inplace_vector<serialization_packet, decoder_count + 1> packets;
 
 		feedbacks.reserve(current_blit_handles.size());
 		packets.reserve(current_blit_handles.size());
@@ -1153,6 +1228,11 @@ void scenes::stream::render(const XrFrameState & frame_state)
 				auto & packet = packets.emplace_back();
 				wivrn_session::control_socket_t::serialize(packet, feedbacks.emplace_back(handle->feedback));
 			}
+		}
+		if (auto foveation_packet = foveation_center.take_packet())
+		{
+			auto & packet = packets.emplace_back();
+			wivrn_session::control_socket_t::serialize(packet, *foveation_packet);
 		}
 		if (not packets.empty())
 		{
@@ -1167,32 +1247,49 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		}
 	}
 
+	auto show_gamepad_toast = [this, now](bool enabled) {
+		{
+			auto toast = gui_toast.lock();
+			toast->emplace(enabled
+			                       ? _("Now emulating a gamepad. Double-click both grips to go back to using VR controllers.")
+			                       : _("No longer emulating a gamepad."),
+			               false);
+		}
+		gui_status_last_change = now;
+	};
+
+	if (not application::get_config().emulated_gamepad)
+	{
+		if (gamepad_mode.exchange(false))
+		{
+			scheduled_derived_pose = now;
+			show_gamepad_toast(false);
+			spdlog::info("Controller gamepad emulation disabled due to setting change");
+		}
+		gamepad_chord.reset();
+	}
+	else if (gamepad_chord.check(now))
+	{
+		const bool enabled = not gamepad_mode.load();
+		gamepad_mode = enabled;
+		if (not enabled)
+			scheduled_derived_pose = now;
+		show_gamepad_toast(enabled);
+		spdlog::info("Controller gamepad mode {}", enabled ? "enabled" : "disabled");
+	}
+
 	read_actions();
 
-	if (application::get_config().enable_stream_gui)
+	if (application::get_config().enable_stream_gui and menu_chord.check(now))
 	{
-		XrActionStateGetInfo get_info{
-		        .type = XR_TYPE_ACTION_STATE_GET_INFO,
-		        .action = plots_toggle_1,
-		};
-
-		XrActionStateBoolean state_1{XR_TYPE_ACTION_STATE_BOOLEAN};
-		CHECK_XR(xrGetActionStateBoolean(session, &get_info, &state_1));
-		get_info.action = plots_toggle_2;
-		XrActionStateBoolean state_2{XR_TYPE_ACTION_STATE_BOOLEAN};
-		CHECK_XR(xrGetActionStateBoolean(session, &get_info, &state_2));
-
-		if (state_1.currentState and state_2.currentState and (state_1.changedSinceLastSync or state_2.changedSinceLastSync))
-		{
-			// Arbitrary transitions can happen from network commands
-			// Ensure we can't have a set of 2 non interactable states
-			if (is_gui_interactable())
-				next_gui_status = stream_tab::hidden;
-			else if (is_interactable(stored_gui_status))
-				next_gui_status = stored_gui_status;
-			else
-				next_gui_status = stream_tab::applications;
-		}
+		// Arbitrary transitions can happen from network commands
+		// Ensure we can't have a set of 2 non interactable states
+		if (is_gui_interactable())
+			next_gui_status = stream_tab::hidden;
+		else if (is_interactable(stored_gui_status))
+			next_gui_status = stored_gui_status;
+		else
+			next_gui_status = stream_tab::applications;
 	}
 
 	query_pool_filled = true;
@@ -1208,6 +1305,12 @@ void scenes::stream::setup(const to_headset::video_stream_description & descript
 	spdlog::info("setup, refresh rate {}", description.refresh_rate);
 	session.set_refresh_rate(description.refresh_rate);
 
+	battery & battery_monitor = application::get_battery_monitor();
+	for (auto device: magic_enum::enum_values<battery::device>())
+	{
+		on_battery_update(device, battery_monitor.get_battery_status(device));
+	}
+
 	std::unique_lock lock(decoder_mutex);
 	if (video_stream_description == description)
 		return;
@@ -1217,7 +1320,7 @@ void scenes::stream::setup(const to_headset::video_stream_description & descript
 	for (const auto & [stream_index, item]: utils::enumerate(decoders))
 	{
 		item = accumulator_images{
-		        .decoder = std::make_unique<shard_accumulator>(device, physical_device, instance, queue_family_index, description, shared_from_this(), stream_index),
+		        .decoder = std::make_unique<shard_accumulator>(device, physical_device, instance, queue_family_index, description, weak_from_this(), stream_index),
 		};
 	}
 
@@ -1225,7 +1328,7 @@ void scenes::stream::setup(const to_headset::video_stream_description & descript
 		defoveator->reset_pipelines();
 }
 
-void scenes::stream::setup_reprojection_swapchain(uint32_t swapchain_width, uint32_t swapchain_height)
+void scenes::stream::setup_reprojection_swapchain(uint32_t swapchain_width, uint32_t swapchain_height, bool foveation)
 {
 	assert(swapchain_width);
 	assert(swapchain_height);
@@ -1235,8 +1338,21 @@ void scenes::stream::setup_reprojection_swapchain(uint32_t swapchain_width, uint
 
 	auto views = system.view_configuration_views(viewconfig);
 
-	swapchain = xr::swapchain(instance, session, device, swapchain_format, swapchain_width, swapchain_height, 1, views.size());
-	spdlog::info("Created stream swapchain: {}x{}", swapchain.width(), swapchain.height());
+	swapchain = xr::swapchain(
+	        instance,
+	        session,
+	        device,
+	        swapchain_format,
+	        swapchain_width,
+	        swapchain_height,
+	        1,
+	        views.size(),
+	        foveation);
+	spdlog::info(
+	        "Created stream swapchain: {}x{}{}",
+	        swapchain.width(),
+	        swapchain.height(),
+	        foveation ? " with eye-tracked foveation" : "");
 	for (auto view: views)
 	{
 		if (swapchain.width() > view.maxImageRectWidth or swapchain.height() > view.maxImageRectHeight)
@@ -1252,6 +1368,26 @@ void scenes::stream::setup_reprojection_swapchain(uint32_t swapchain_width, uint
 	        swapchain.images(),
 	        extent,
 	        swapchain.format());
+}
+
+void scenes::stream::ensure_swapchain(bool cropped, uint32_t width, uint32_t height)
+{
+	if (!swapchain or swapchain.width() < width or swapchain.height() < height or foveation_center.needs_swapchain_recreation(cropped))
+	{
+		try
+		{
+			setup_reprojection_swapchain(width, height, foveation_center.use_meta_swapchain(cropped));
+			foveation_center.on_swapchain_recreated(cropped);
+		}
+		catch (std::exception & e)
+		{
+			spdlog::warn("failed to create swapchain");
+		}
+	}
+	else
+	{
+		foveation_center.set_cropped(cropped);
+	}
 }
 
 scene::meta & scenes::stream::get_meta_scene()
@@ -1270,8 +1406,10 @@ scene::meta & scenes::stream::get_meta_scene()
 	                {"right_scroll", XR_ACTION_TYPE_VECTOR2F_INPUT},
 	                {"right_haptic", XR_ACTION_TYPE_VIBRATION_OUTPUT},
 
-	                {"plots_toggle_1", XR_ACTION_TYPE_BOOLEAN_INPUT},
-	                {"plots_toggle_2", XR_ACTION_TYPE_BOOLEAN_INPUT},
+	                {"menu_toggle_1", XR_ACTION_TYPE_BOOLEAN_INPUT},
+	                {"menu_toggle_2", XR_ACTION_TYPE_BOOLEAN_INPUT},
+	                {"gamepad_mode_1", XR_ACTION_TYPE_BOOLEAN_INPUT},
+	                {"gamepad_mode_2", XR_ACTION_TYPE_BOOLEAN_INPUT},
 
 	                {"recenter_left", XR_ACTION_TYPE_BOOLEAN_INPUT},
 	                {"recenter_right", XR_ACTION_TYPE_BOOLEAN_INPUT},
@@ -1296,6 +1434,7 @@ scene::meta & scenes::stream::get_meta_scene()
 	                                "/interaction_profiles/bytedance/pico4s_controller",
 	                                "/interaction_profiles/yvr/touch_controller_yvr",
 	                                "/interaction_profiles/htc/vive_focus3_controller",
+	                                "/interaction_profiles/valve/frame_controller_valve",
 	                        },
 	                        {
 	                                {"left_aim", "/user/hand/left/input/aim/pose"},
@@ -1318,8 +1457,20 @@ scene::meta & scenes::stream::get_meta_scene()
 	                                {"foveation_ok", "/user/hand/right/input/a/click"},
 	                                {"foveation_cancel", "/user/hand/right/input/b/click"},
 
-	                                {"plots_toggle_1", "/user/hand/left/input/thumbstick/click"},
-	                                {"plots_toggle_2", "/user/hand/right/input/thumbstick/click"},
+	                                {"menu_toggle_1", "/user/hand/left/input/thumbstick/click"},
+	                                {"menu_toggle_2", "/user/hand/right/input/thumbstick/click"},
+	                        },
+	                },
+	                suggested_binding{
+	                        {
+	                                "/interaction_profiles/valve/frame_controller_valve",
+	                        },
+	                        {
+	                                {"left_trigger", "/user/hand/left/input/bumper/click"},
+	                                {"right_trigger", "/user/hand/right/input/bumper/click"},
+
+	                                {"gamepad_mode_1", "/user/hand/left/input/squeeze/click"},
+	                                {"gamepad_mode_2", "/user/hand/right/input/squeeze/click"},
 	                        },
 	                },
 	                suggested_binding{
@@ -1389,6 +1540,31 @@ void scenes::stream::on_xr_event(const xr::event & event)
 		default:
 			break;
 	}
+}
+
+void scenes::stream::on_battery_update(battery::device device, const battery::battery_status & battery)
+{
+	device_id id = [&] {
+		switch (device)
+		{
+			case battery::device::head:
+				return device_id::HEAD;
+			case battery::device::left_controller:
+				return device_id::LEFT_CONTROLLER;
+			case battery::device::right_controller:
+				return device_id::RIGHT_CONTROLLER;
+			case battery::device::gamepad:
+				return device_id::GAMEPAD;
+			default:
+				assert(false);
+				__builtin_unreachable();
+		}
+	}();
+	network_session->send_control(from_headset::battery{
+	        .device = id,
+	        .charge = battery.charge,
+	        .charging = battery.charging,
+	});
 }
 
 bool scenes::stream::forward_hid_input(from_headset::hid::input_t packet, bool device_enabled)

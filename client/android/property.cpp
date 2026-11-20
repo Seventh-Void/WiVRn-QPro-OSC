@@ -1,7 +1,7 @@
 /*
  * WiVRn VR streaming
- * Copyright (C) 2024  Guillaume Meunier <guillaume.meunier@centraliens.net>
- * Copyright (C) 2024  Patrick Nicolas <patricknicolas@laposte.net>
+ * Copyright (C) 2023  Guillaume Meunier <guillaume.meunier@centraliens.net>
+ * Copyright (C) 2023  Patrick Nicolas <patricknicolas@laposte.net>
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,14 +17,22 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#pragma once
+#include "property.h"
+#include "utils/wrap_lambda.h"
 
-#include <optional>
+#include <sys/system_properties.h>
 
-struct battery_status
+std::optional<std::string> get_property(const char * property)
 {
-	std::optional<float> charge = std::nullopt;
-	bool charging = false;
-};
+	auto info = __system_property_find(property);
+	if (not info)
+		return std::nullopt;
 
-battery_status get_battery_status();
+	std::string result;
+	wrap_lambda cb = [&result](const char * name, const char * value, uint32_t serial) {
+		result = value;
+	};
+
+	__system_property_read_callback(info, cb.userdata_first(), cb);
+	return result;
+}

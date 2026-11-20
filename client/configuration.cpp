@@ -327,10 +327,12 @@ const std::vector<config_field> & configuration::config_fields()
 	        scalar("theme_font_scale", &configuration::theme_font_scale),
 	        scalar("theme_background_alpha", &configuration::theme_background_alpha),
 	        scalar("passthrough_enabled", &configuration::passthrough_enabled),
+	        scalar("passthrough_boundary_enabled", &configuration::passthrough_boundary_enabled),
 	        scalar("mic_unprocessed_audio", &configuration::mic_unprocessed_audio),
 	        scalar("forward_keyboard", &configuration::forward_keyboard),
 	        scalar("forward_mouse", &configuration::forward_mouse),
 	        scalar("forward_gamepad", &configuration::forward_gamepad),
+	        scalar("emulated_gamepad", &configuration::emulated_gamepad),
 	        scalar("virtual_keyboard_layout", &configuration::virtual_keyboard_layout),
 	        scalar("override_foveation_enable", &configuration::override_foveation_enable),
 	        scalar("override_foveation_pitch", &configuration::override_foveation_pitch),
@@ -347,6 +349,9 @@ const std::vector<config_field> & configuration::config_fields()
 	        scalar("codec", &configuration::codec),
 	        scalar("bit_depth", &configuration::bit_depth),
 	        scalar("usb_network", &configuration::usb_network),
+	        scalar("height_offset_standing", &configuration::height_offset_standing),
+	        scalar("height_offset_seated", &configuration::height_offset_seated),
+	        scalar("default_posture", &configuration::default_posture),
 	};
 	return fields;
 }
@@ -388,6 +393,19 @@ void configuration::save()
 	json << ",\"openxr_post_processing\":{\"super_sampling\":" << openxr_post_processing.super_sampling;
 	json << ",\"sharpening\":" << openxr_post_processing.sharpening << "}";
 
+	{
+		bool first = true;
+		json << ",\"body_parts\": {";
+		for (const auto & [b, name]: magic_enum::enum_entries<wivrn::from_headset::body_part_mask>())
+		{
+			if (not first)
+				json << ",";
+			first = false;
+			json << '"' << name << "\":" << std::boolalpha << bool(body_part_mask & std::to_underlying(b));
+		}
+		json << "}";
+	}
+
 	// feature flags, keyed by enum name
 	for (auto & [key, value]: features)
 		json << "," << key << ":" << std::boolalpha << value;
@@ -412,4 +430,28 @@ float configuration::get_default_stream_scale() const
 	if (check_feature(feature::eye_gaze))
 		return 0.3;
 	return 0.5;
+}
+
+float configuration::get_height_offset() const
+{
+	std::lock_guard lock(mutex);
+	return default_posture == posture::seated ? height_offset_seated : height_offset_standing;
+}
+
+void configuration::set_height_offset(float value)
+{
+	std::lock_guard lock(mutex);
+	(default_posture == posture::seated ? height_offset_seated : height_offset_standing) = value;
+}
+
+posture configuration::get_posture() const
+{
+	std::lock_guard lock(mutex);
+	return default_posture;
+}
+
+void configuration::set_posture(posture p)
+{
+	std::lock_guard lock(mutex);
+	default_posture = p;
 }

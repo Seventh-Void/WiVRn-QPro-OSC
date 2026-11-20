@@ -53,6 +53,10 @@ xr::system::system(xr::instance & inst, XrFormFactor formfactor)
 
 	body_tracker = xr::body_tracker_supported(inst, *this);
 	face_tracker = xr::face_tracker_supported(inst, *this);
+
+	auto views = view_configuration_views(XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO);
+	assert(views.size() == 2);
+	stereo_view_ = views[0];
 }
 
 XrGraphicsRequirementsVulkan2KHR xr::system::graphics_requirements() const
@@ -115,6 +119,24 @@ XrSystemEyeGazeInteractionPropertiesEXT xr::system::eye_gaze_interaction_propert
 	CHECK_XR(xrGetSystemProperties(*inst, id, &prop));
 
 	return eye_gaze_prop;
+}
+
+XrSystemFoveationEyeTrackedPropertiesMETA xr::system::foveation_eye_tracked_properties() const
+{
+	if (!id)
+		throw std::invalid_argument("this");
+
+	XrSystemFoveationEyeTrackedPropertiesMETA foveation_prop{
+	        .type = XR_TYPE_SYSTEM_FOVEATION_EYE_TRACKED_PROPERTIES_META,
+	};
+
+	XrSystemProperties prop{
+	        .type = XR_TYPE_SYSTEM_PROPERTIES,
+	        .next = &foveation_prop,
+	};
+	CHECK_XR(xrGetSystemProperties(*inst, id, &prop));
+
+	return foveation_prop;
 }
 
 XrSystemUserPresencePropertiesEXT xr::system::user_presence_properties() const
@@ -240,6 +262,24 @@ XrSystemBodyTrackingPropertiesBD xr::system::bd_body_tracking_properties() const
 	CHECK_XR(xrGetSystemProperties(*inst, id, &prop));
 
 	return body_tracking_prop;
+}
+
+XrSystemBoundaryVisibilityPropertiesMETA xr::system::boundary_visibility_properties() const
+{
+	if (!id)
+		throw std::invalid_argument("this");
+
+	XrSystemBoundaryVisibilityPropertiesMETA boundary_prop{
+	        .type = XR_TYPE_SYSTEM_BOUNDARY_VISIBILITY_PROPERTIES_META,
+	};
+
+	XrSystemProperties prop{
+	        .type = XR_TYPE_SYSTEM_PROPERTIES,
+	        .next = &boundary_prop,
+	};
+	CHECK_XR(xrGetSystemProperties(*inst, id, &prop));
+
+	return boundary_prop;
 }
 
 xr::passthrough_type xr::system::passthrough_supported() const

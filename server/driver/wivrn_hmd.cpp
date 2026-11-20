@@ -30,7 +30,6 @@
 #include "util/u_logging.h"
 #include "utils/method.h"
 
-#include "xrt_cast.h"
 #include <cstdint>
 #include <stdio.h>
 #include <openxr/openxr.h>
@@ -128,10 +127,6 @@ wivrn_hmd::wivrn_hmd(wivrn::wivrn_session * cnx,
 	hmd->views[1].display.w_pixels = eye_width;
 	hmd->views[1].display.h_pixels = eye_height;
 	hmd->views[1].rot = u_device_rotation_ident;
-
-	// FOV from headset info packet
-	hmd->distortion.fov[0] = xrt_cast(info.fov[0]);
-	hmd->distortion.fov[1] = xrt_cast(info.fov[1]);
 }
 
 xrt_result_t wivrn_hmd::update_inputs()
@@ -169,8 +164,10 @@ void wivrn_hmd::update_tracking(const from_headset::tracking & tracking, const c
 
 void wivrn_hmd::update_battery(const from_headset::battery & new_battery)
 {
-	// We will only request a new sample if the current one is consumed
-	*battery.lock() = new_battery;
+	if (new_battery.device == device_id::HEAD)
+	{
+		*battery.lock() = new_battery;
+	}
 }
 
 xrt_result_t wivrn_hmd::get_view_poses(const xrt_vec3 * default_eye_relation,
@@ -219,9 +216,17 @@ xrt_result_t wivrn_hmd::get_battery_status(bool * out_present,
                                            float * out_charge)
 {
 	auto bat = battery.lock();
-	*out_present = bat->present;
+
 	*out_charging = bat->charging;
-	*out_charge = bat->charge;
+	if (bat->charge)
+	{
+		*out_present = true;
+		*out_charge = *bat->charge;
+	}
+	else
+	{
+		*out_present = false;
+	}
 
 	return XRT_SUCCESS;
 }

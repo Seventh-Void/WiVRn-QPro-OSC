@@ -18,6 +18,7 @@
  */
 
 #include "lobby.h"
+
 #include "application.h"
 #include "configuration.h"
 #include "constants.h"
@@ -143,6 +144,10 @@ void scenes::lobby::move_gui(glm::vec3 head_position, glm::vec3 new_gui_position
 scenes::lobby::lobby() :
         scene_impl<lobby>(supported_color_formats, supported_depth_formats)
 {
+	const auto & view = system.stereo_view();
+	width = view.recommendedImageRectWidth;
+	height = view.recommendedImageRectHeight;
+
 	spdlog::info("Using formats {} and {}", vk::to_string(swapchain_format), vk::to_string(depth_format));
 
 	if (composition_layer_depth_test_supported)
@@ -437,57 +442,54 @@ void scenes::lobby::connect(const configuration::server_data & data)
 
 std::optional<glm::vec3> scenes::lobby::check_recenter_gesture(
         xr::spaces space,
-        const std::optional<std::array<xr::hand_tracker::joint, XR_HAND_JOINT_COUNT_EXT>> & joints,
+        const xr::hand_tracker::joint_array & joints,
         const std::pair<glm::vec3, glm::quat> & head_pose)
 {
 	if (recentering_context and std::get<0>(*recentering_context) != space)
 		return std::nullopt;
 
-	if (joints)
+	const auto & palm = joints[XR_HAND_JOINT_PALM_EXT].first;
+	const auto palm_y = glm::rotate(glm_cast(palm.pose.orientation), glm::vec3(0, 1, 0));
+
+	for (XrHandJointEXT index: {
+	             XR_HAND_JOINT_INDEX_PROXIMAL_EXT,
+	             XR_HAND_JOINT_INDEX_INTERMEDIATE_EXT,
+	             XR_HAND_JOINT_INDEX_DISTAL_EXT,
+
+	             XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT,
+	             XR_HAND_JOINT_MIDDLE_INTERMEDIATE_EXT,
+	             XR_HAND_JOINT_MIDDLE_DISTAL_EXT,
+
+	             XR_HAND_JOINT_RING_PROXIMAL_EXT,
+	             XR_HAND_JOINT_RING_INTERMEDIATE_EXT,
+	             XR_HAND_JOINT_RING_DISTAL_EXT,
+
+	             XR_HAND_JOINT_LITTLE_PROXIMAL_EXT,
+	             XR_HAND_JOINT_LITTLE_INTERMEDIATE_EXT,
+	             XR_HAND_JOINT_LITTLE_DISTAL_EXT,
+	     })
 	{
-		const auto & palm = (*joints)[XR_HAND_JOINT_PALM_EXT].first;
-		const auto palm_y = glm::rotate(glm_cast(palm.pose.orientation), glm::vec3(0, 1, 0));
+		const auto fingertip_y = glm::rotate(glm_cast(joints[index].first.pose.orientation), glm::vec3(0, 1, 0));
 
-		for (XrHandJointEXT index: {
-		             XR_HAND_JOINT_INDEX_PROXIMAL_EXT,
-		             XR_HAND_JOINT_INDEX_INTERMEDIATE_EXT,
-		             XR_HAND_JOINT_INDEX_DISTAL_EXT,
-
-		             XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT,
-		             XR_HAND_JOINT_MIDDLE_INTERMEDIATE_EXT,
-		             XR_HAND_JOINT_MIDDLE_DISTAL_EXT,
-
-		             XR_HAND_JOINT_RING_PROXIMAL_EXT,
-		             XR_HAND_JOINT_RING_INTERMEDIATE_EXT,
-		             XR_HAND_JOINT_RING_DISTAL_EXT,
-
-		             XR_HAND_JOINT_LITTLE_PROXIMAL_EXT,
-		             XR_HAND_JOINT_LITTLE_INTERMEDIATE_EXT,
-		             XR_HAND_JOINT_LITTLE_DISTAL_EXT,
-		     })
+		if (glm::dot(palm_y, fingertip_y) < constants::lobby::recenter_cos_fingertip_angle_max)
 		{
-			const auto fingertip_y = glm::rotate(glm_cast((*joints)[index].first.pose.orientation), glm::vec3(0, 1, 0));
-
-			if (glm::dot(palm_y, fingertip_y) < constants::lobby::recenter_cos_fingertip_angle_max)
-			{
-				recentering_context.reset();
-				return std::nullopt;
-			}
+			recentering_context.reset();
+			return std::nullopt;
 		}
+	}
 
-		const auto q = glm_cast(palm.pose.orientation);
-		const auto x = glm_cast(palm.pose.position);
+	const auto q = glm_cast(palm.pose.orientation);
+	const auto x = glm_cast(palm.pose.position);
 
-		// Make the up vector orthogonal to forward
-		const glm::vec3 forward = glm::rotate(head_pose.second, glm::vec3{0, 0, -1});
-		const glm::vec3 up = glm::normalize(glm::vec3{0, 1, 0} - forward * glm::dot(forward, {0, 1, 0}));
+	// Make the up vector orthogonal to forward
+	const glm::vec3 forward = glm::rotate(head_pose.second, glm::vec3{0, 0, -1});
+	const glm::vec3 up = glm::normalize(glm::vec3{0, 1, 0} - forward * glm::dot(forward, {0, 1, 0}));
 
-		// Y is pointing to the back of the hand
-		if (glm::dot(q * glm::vec3(0, -1, 0), up) > constants::lobby::recenter_cos_palm_angle_min)
-		{
-			recentering_context.emplace(space, glm::vec3{}, 0);
-			return x + glm::rotate(q, glm::vec3{0, -constants::lobby::recenter_distance_up, -constants::lobby::recenter_distance_front});
-		}
+	// Y is pointing to the back of the hand
+	if (glm::dot(q * glm::vec3(0, -1, 0), up) > constants::lobby::recenter_cos_palm_angle_min)
+	{
+		recentering_context.emplace(space, glm::vec3{}, 0);
+		return x + glm::rotate(q, glm::vec3{0, -constants::lobby::recenter_distance_up, -constants::lobby::recenter_distance_front});
 	}
 
 	recentering_context.reset();
@@ -655,7 +657,7 @@ static void stick_finger_to_gui(std::array<xr::hand_tracker::joint, XR_HAND_JOIN
 	std::vector<std::pair<glm::vec3, float>> intersections; // Target position of the finger tip, distance to the GUI plane
 	for (const imgui_context::window_viewport & layer: layers)
 	{
-		// Ignore layers that are not absolutely positionned
+		// Ignore layers that are not absolutely positioned
 		if (layer.space != xr::spaces::world)
 			continue;
 
@@ -948,10 +950,23 @@ void scenes::lobby::render(const XrFrameState & frame_state)
 	renderdoc_begin(*vk_instance);
 #endif
 
-	XrSpace world_space = application::space(xr::spaces::world);
+	// Locating everything against this instead of the raw world space lets the configured
+	// player height offset be previewed here, the same shift a stream would apply.
+	if (float offset = application::get_config().get_height_offset(); not height_offset_space or offset != applied_height_offset)
+	{
+		applied_height_offset = offset;
+		height_offset_space = session.create_reference_space(XR_REFERENCE_SPACE_TYPE_STAGE, {{0, 0, 0, 1}, {0, -offset, 0}});
+	}
+	XrSpace world_space = height_offset_space;
 	auto [flags, views] = session.locate_views(viewconfig, frame_state.predictedDisplayTime, world_space);
 	// assert(views.size() == swapchains_lobby.size());
 	assert(views.size() == 2); // FIXME
+
+	if (not(flags & XR_VIEW_STATE_POSITION_VALID_BIT and flags & XR_VIEW_STATE_ORIENTATION_VALID_BIT))
+	{
+		spdlog::warn("Invalid view state, skip frame");
+		return;
+	}
 
 	bool hide_left_controller = false;
 	bool hide_right_controller = false;
@@ -969,27 +984,27 @@ void scenes::lobby::render(const XrFrameState & frame_state)
 	{
 		auto windows = imgui_ctx->windows();
 
-		auto left = left_hand->locate(world_space, frame_state.predictedDisplayTime);
+		auto left = left_hand->locate(world_space, frame_state.predictedDisplayTime).joints;
 		if (left)
 		{
 			stick_finger_to_gui(*left, windows);
 			hide_left_controller = true;
 		}
 
-		auto right = right_hand->locate(world_space, frame_state.predictedDisplayTime);
+		auto right = right_hand->locate(world_space, frame_state.predictedDisplayTime).joints;
 		if (right)
 		{
 			stick_finger_to_gui(*right, windows);
 			hide_right_controller = true;
 		}
 
-		hand_model::apply(world, left, right);
+		hand_model::apply(world, left ? &*left : nullptr, right ? &*right : nullptr);
 
-		if (not new_gui_position and head_position)
-			new_gui_position = check_recenter_gesture(xr::spaces::palm_left, left, *head_position);
+		if (not new_gui_position and head_position and left)
+			new_gui_position = check_recenter_gesture(xr::spaces::palm_left, *left, *head_position);
 
-		if (not new_gui_position and head_position)
-			new_gui_position = check_recenter_gesture(xr::spaces::palm_right, right, *head_position);
+		if (not new_gui_position and head_position and right)
+			new_gui_position = check_recenter_gesture(xr::spaces::palm_right, *right, *head_position);
 	}
 
 	if (head_position and new_gui_position)
@@ -1128,15 +1143,6 @@ void scenes::lobby::render(const XrFrameState & frame_state)
 void scenes::lobby::on_focused()
 {
 	recenter_gui = true;
-
-	auto views = system.view_configuration_views(viewconfig);
-	assert(views.size() == 2); // FIXME
-	stream_view = application::get_hmd_traits().override_view(views[0]);
-	width = views[0].recommendedImageRectWidth;
-	height = views[0].recommendedImageRectHeight;
-
-	// assert(std::ranges::all_of(views, [width](const XrViewConfigurationView & view) { return view.recommendedImageRectWidth == width; }));
-	// assert(std::ranges::all_of(views, [height](const XrViewConfigurationView & view) { return view.recommendedImageRectHeight == height; }));
 
 	auto & config = application::get_config();
 
@@ -1405,6 +1411,11 @@ void scenes::lobby::on_xr_event(const xr::event & event)
 	if (next_scene)
 		next_scene->on_xr_event(event);
 }
+void scenes::lobby::on_battery_update(battery::device device, const battery::battery_status & battery)
+{
+	if (next_scene)
+		next_scene->on_battery_update(device, battery);
+}
 
 scene::meta & scenes::lobby::get_meta_scene()
 {
@@ -1438,6 +1449,7 @@ scene::meta & scenes::lobby::get_meta_scene()
 	                                "/interaction_profiles/bytedance/pico4s_controller",
 	                                "/interaction_profiles/yvr/touch_controller_yvr",
 	                                "/interaction_profiles/htc/vive_focus3_controller",
+	                                "/interaction_profiles/valve/frame_controller_valve",
 	                        },
 	                        {
 	                                {"left_aim", "/user/hand/left/input/aim/pose"},
@@ -1453,6 +1465,15 @@ scene::meta & scenes::lobby::get_meta_scene()
 
 	                                {"recenter_left", "/user/hand/left/input/squeeze/value"},
 	                                {"recenter_right", "/user/hand/right/input/squeeze/value"},
+	                        },
+	                },
+	                suggested_binding{
+	                        {
+	                                "/interaction_profiles/valve/frame_controller_valve",
+	                        },
+	                        {
+	                                {"left_trigger", "/user/hand/left/input/bumper/click"},
+	                                {"right_trigger", "/user/hand/right/input/bumper/click"},
 	                        },
 	                },
 	                suggested_binding{

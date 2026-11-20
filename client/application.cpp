@@ -478,6 +478,68 @@ static std::vector<interaction_profile> interaction_profiles{
                 },
         },
         interaction_profile{
+                .profile_name = "/interaction_profiles/valve/frame_controller_valve",
+                .required_extensions = {"XR_VALVE_frame_controller_interaction"},
+                .input_sources = {
+                        "/user/hand/right/output/haptic",
+                        "/user/hand/left/output/haptic",
+
+                        "/user/hand/right/input/grip/pose",
+                        "/user/hand/left/input/grip/pose",
+
+                        "/user/hand/right/input/aim/pose",
+                        "/user/hand/left/input/aim/pose",
+
+                        "/user/hand/right/input/a/touch",
+                        "/user/hand/right/input/a/click",
+                        "/user/hand/right/input/b/touch",
+                        "/user/hand/right/input/b/click",
+                        "/user/hand/right/input/x/touch",
+                        "/user/hand/right/input/x/click",
+                        "/user/hand/right/input/y/touch",
+                        "/user/hand/right/input/y/click",
+                        "/user/hand/right/input/menu/touch",
+                        "/user/hand/right/input/menu/click",
+                        "/user/hand/right/input/system/touch",
+                        "/user/hand/right/input/system/click",
+                        "/user/hand/right/input/bumper/touch",
+                        "/user/hand/right/input/bumper/click",
+                        "/user/hand/right/input/squeeze/touch",
+                        "/user/hand/right/input/squeeze/click",
+                        "/user/hand/right/input/squeeze/value",
+                        "/user/hand/right/input/trigger/touch",
+                        "/user/hand/right/input/trigger/click",
+                        "/user/hand/right/input/trigger/value",
+                        "/user/hand/right/input/thumbstick/touch",
+                        "/user/hand/right/input/thumbstick/click",
+                        "/user/hand/right/input/thumbstick",
+
+                        "/user/hand/left/input/dpad_up/touch",
+                        "/user/hand/left/input/dpad_up/click",
+                        "/user/hand/left/input/dpad_left/touch",
+                        "/user/hand/left/input/dpad_left/click",
+                        "/user/hand/left/input/dpad_down/touch",
+                        "/user/hand/left/input/dpad_down/click",
+                        "/user/hand/left/input/dpad_right/touch",
+                        "/user/hand/left/input/dpad_right/click",
+                        "/user/hand/left/input/view/touch",
+                        "/user/hand/left/input/view/click",
+                        "/user/hand/left/input/system/touch",
+                        "/user/hand/left/input/system/click",
+                        "/user/hand/left/input/bumper/touch",
+                        "/user/hand/left/input/bumper/click",
+                        "/user/hand/left/input/squeeze/touch",
+                        "/user/hand/left/input/squeeze/click",
+                        "/user/hand/left/input/squeeze/value",
+                        "/user/hand/left/input/trigger/touch",
+                        "/user/hand/left/input/trigger/click",
+                        "/user/hand/left/input/trigger/value",
+                        "/user/hand/left/input/thumbstick/touch",
+                        "/user/hand/left/input/thumbstick/click",
+                        "/user/hand/left/input/thumbstick",
+                },
+        },
+        interaction_profile{
                 .profile_name = "/interaction_profiles/yvr/touch_controller_yvr",
                 .input_sources = {
                         "/user/hand/left/output/haptic",
@@ -837,6 +899,16 @@ void application::initialize_vulkan()
 	optional_device_extensions.emplace(VK_IMG_FILTER_CUBIC_EXTENSION_NAME);
 	optional_device_extensions.emplace(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME);
 	optional_device_extensions.emplace(VK_EXT_FRAGMENT_DENSITY_MAP_EXTENSION_NAME);
+	optional_device_extensions.emplace(VK_EXT_FRAGMENT_DENSITY_MAP_2_EXTENSION_NAME);
+	optional_device_extensions.emplace(VK_QCOM_FRAGMENT_DENSITY_MAP_OFFSET_EXTENSION_NAME);
+
+#if WIVRN_USE_V4L2
+	// V4L2 decoders expose their output through DMA-buf
+	optional_device_extensions.emplace(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
+	optional_device_extensions.emplace(VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
+	optional_device_extensions.emplace(VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME);
+	optional_device_extensions.emplace(VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
+#endif
 
 #ifdef __ANDROID__
 	vk_device_extensions.push_back(VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME);
@@ -984,7 +1056,9 @@ void application::initialize_vulkan()
 	        vk::PhysicalDeviceMultiviewFeaturesKHR{
 	                .multiview = true,
 	        },
-	        vk::PhysicalDeviceIndexTypeUint8FeaturesEXT{}};
+	        vk::PhysicalDeviceIndexTypeUint8FeaturesEXT{},
+	        vk::PhysicalDeviceFragmentDensityMapFeaturesEXT{},
+	        vk::PhysicalDeviceFragmentDensityMapOffsetFeaturesQCOM{}};
 
 	auto check_feature_flag = [&](auto feature_flag, const char * extension_name) -> bool {
 		using FeatureStruct = class_from_member_t<decltype(feature_flag)>;
@@ -1004,6 +1078,14 @@ void application::initialize_vulkan()
 
 	check_feature_flag(&vk::PhysicalDeviceTimelineSemaphoreFeaturesKHR::timelineSemaphore, VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME);
 	check_feature_flag(&vk::PhysicalDeviceIndexTypeUint8FeaturesEXT::indexTypeUint8, VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME);
+	const bool fragment_density_map_supported =
+	        check_feature_flag(&vk::PhysicalDeviceFragmentDensityMapFeaturesEXT::fragmentDensityMap, VK_EXT_FRAGMENT_DENSITY_MAP_EXTENSION_NAME);
+	const bool fragment_density_map2_supported =
+	        utils::contains(vk_device_extensions, VK_EXT_FRAGMENT_DENSITY_MAP_2_EXTENSION_NAME);
+	const bool fragment_density_map_offset_supported =
+	        check_feature_flag(&vk::PhysicalDeviceFragmentDensityMapOffsetFeaturesQCOM::fragmentDensityMapOffset, VK_QCOM_FRAGMENT_DENSITY_MAP_OFFSET_EXTENSION_NAME);
+	foveation_vulkan_supported = fragment_density_map_supported and fragment_density_map2_supported and fragment_density_map_offset_supported;
+	spdlog::info("    Vulkan eye-tracked foveation support: {}", foveation_vulkan_supported);
 
 	vk_device = xr_system_id.create_device(vk_physical_device, device_create_info.get());
 	*vk_queue.lock() = vk_device.getQueue(vk_queue_family_index, 0);
@@ -1294,9 +1376,11 @@ void application::initialize()
 	        XR_KHR_MAINTENANCE1_EXTENSION_NAME,
 	        XR_KHR_VISIBILITY_MASK_EXTENSION_NAME,
 
+	        XR_EXT_INTERACTION_PROFILE_BATTERY_STATE_DISPLAY_EXTENSION_NAME,
 	        XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME,
 	        XR_EXT_HAND_INTERACTION_EXTENSION_NAME,
 	        XR_EXT_HAND_TRACKING_EXTENSION_NAME,
+	        XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME,
 	        XR_FB_HAND_TRACKING_MESH_EXTENSION_NAME,
 	        XR_EXT_PALM_POSE_EXTENSION_NAME,
 	        XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME,
@@ -1311,6 +1395,9 @@ void application::initialize()
 	        XR_FB_COMPOSITION_LAYER_SETTINGS_EXTENSION_NAME,
 	        XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME,
 	        XR_FB_FACE_TRACKING2_EXTENSION_NAME,
+	        XR_FB_FOVEATION_EXTENSION_NAME,
+	        XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME,
+	        XR_FB_FOVEATION_VULKAN_EXTENSION_NAME,
 	        XR_FB_PASSTHROUGH_EXTENSION_NAME,
 	        XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME,
 
@@ -1321,7 +1408,10 @@ void application::initialize()
 
 	        XR_META_BODY_TRACKING_FIDELITY_EXTENSION_NAME,
 	        XR_META_BODY_TRACKING_FULL_BODY_EXTENSION_NAME,
+	        XR_META_FOVEATION_EYE_TRACKED_EXTENSION_NAME,
 	        XR_META_LOCAL_DIMMING_EXTENSION_NAME,
+	        XR_META_BOUNDARY_VISIBILITY_EXTENSION_NAME,
+	        XR_META_VULKAN_SWAPCHAIN_CREATE_INFO_EXTENSION_NAME,
 	};
 
 	for (const auto & i: interaction_profiles)
@@ -1372,6 +1462,13 @@ void application::initialize()
 		eye_gaze_supported = eye_gaze_properties.supportsEyeGazeInteraction;
 	}
 
+	if (xr_instance.has_extension(XR_META_FOVEATION_EYE_TRACKED_EXTENSION_NAME))
+	{
+		XrSystemFoveationEyeTrackedPropertiesMETA foveation_properties = xr_system_id.foveation_eye_tracked_properties();
+		spdlog::info("    Eye tracked foveation center support: {}", (bool)foveation_properties.supportsFoveationEyeTracked);
+		foveation_center_supported = foveation_properties.supportsFoveationEyeTracked;
+	}
+
 	if (xr_instance.has_extension(XR_FB_COMPOSITION_LAYER_SETTINGS_EXTENSION_NAME))
 	{
 		spdlog::info("    OpenXR post-processing extension support: true");
@@ -1404,8 +1501,16 @@ void application::initialize()
 	spaces[size_t(xr::spaces::view)] = xr_session.create_reference_space(XR_REFERENCE_SPACE_TYPE_VIEW);
 	spaces[size_t(xr::spaces::world)] = xr_session.create_reference_space(XR_REFERENCE_SPACE_TYPE_STAGE);
 
+#ifdef __ANDROID__
+	battery_monitor.emplace(xr_instance, xr_session, app_info.native_app->activity->clazz);
+#else
+	battery_monitor.emplace(xr_instance, xr_session);
+#endif
+
 	config.emplace(xr_system_id, xr_session, application::get_config_path() / "client.json");
 	default_config.emplace(xr_system_id, xr_session);
+
+	xr_session.set_passthrough_boundary_enabled(config->passthrough_boundary_enabled);
 
 #ifdef __ANDROID__
 	set_usb_networking(config->usb_network);
@@ -1698,6 +1803,7 @@ application::~application()
 void application::loop()
 {
 	poll_events();
+	battery_monitor->poll_batteries();
 
 	auto scene = current_scene();
 	if (not is_session_running())
@@ -1741,6 +1847,59 @@ void application::loop()
 			exit_requested = true;
 		}
 	}
+}
+
+std::optional<XrQuaternionf> application::locate_gaze(XrTime time)
+{
+	XrSpaceLocation res{
+	        .type = XR_TYPE_SPACE_LOCATION,
+	};
+	if (get_hmd_traits().view_locate)
+	{
+		xrLocateSpace(spaces[size_t(xr::spaces::eye_gaze)],
+		              spaces[size_t(xr::spaces::view)],
+		              time,
+		              &res);
+	}
+	else
+	{
+		XrSpaceLocation tmp{
+		        .type = XR_TYPE_SPACE_LOCATION,
+		};
+		auto xr_res = xrLocateSpace(spaces[size_t(xr::spaces::view)],
+		                            spaces[size_t(xr::spaces::world)],
+		                            time,
+		                            &tmp);
+		if (XR_FAILED(xr_res))
+			return std::nullopt;
+		xr_res = xrLocateSpace(spaces[size_t(xr::spaces::eye_gaze)],
+		                       spaces[size_t(xr::spaces::world)],
+		                       time,
+		                       &res);
+		if (XR_FAILED(xr_res))
+			return std::nullopt;
+
+		glm::quat target_quat(
+		        res.pose.orientation.w,
+		        res.pose.orientation.x,
+		        res.pose.orientation.y,
+		        res.pose.orientation.z);
+		const glm::quat view_quat(
+		        tmp.pose.orientation.w,
+		        tmp.pose.orientation.x,
+		        tmp.pose.orientation.y,
+		        tmp.pose.orientation.z);
+		target_quat = glm::conjugate(view_quat) * target_quat;
+		res.pose.orientation = {
+		        .x = target_quat.x,
+		        .y = target_quat.y,
+		        .z = target_quat.z,
+		        .w = target_quat.w};
+		res.locationFlags &= tmp.locationFlags;
+	}
+	if (res.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)
+		return res.pose.orientation;
+	return std::nullopt;
 }
 
 #ifdef __ANDROID__
@@ -2051,6 +2210,11 @@ void application::poll_events()
 					spdlog::info("    XR_PASSTHROUGH_STATE_CHANGED_RECOVERABLE_ERROR_BIT_FB");
 				if (e.passthrough_state_changed.flags & XR_PASSTHROUGH_STATE_CHANGED_RESTORED_ERROR_BIT_FB)
 					spdlog::info("    XR_PASSTHROUGH_STATE_CHANGED_RESTORED_ERROR_BIT_FB");
+			}
+			break;
+			case XR_TYPE_EVENT_DATA_BOUNDARY_VISIBILITY_CHANGED_META: {
+				spdlog::info("Boundary visibility changed to {}", magic_enum::enum_name(e.boundary_visibility_changed.boundaryVisibility));
+				xr_session.on_boundary_visibility_changed(e.boundary_visibility_changed.boundaryVisibility);
 			}
 			break;
 			default:

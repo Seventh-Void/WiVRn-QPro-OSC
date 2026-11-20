@@ -40,6 +40,8 @@ struct deleter
 	}
 	void operator()(pw_stream * stream)
 	{
+		pw_stream_set_active(stream, false);
+		pw_stream_flush(stream, false);
 		pw_stream_destroy(stream);
 	}
 };
@@ -105,7 +107,6 @@ struct pipewire_device : public audio_device
 			// Calculate quantum size: 5ms buffer for low latency while maintaining stability
 			// Smaller buffers (<5ms) risk underruns, larger ones (>10ms) add perceptible latency
 			uint32_t quantum_size = (desc.speaker->sample_rate * 5) / 1000;
-			uint32_t frame_size = desc.speaker->num_channels * sizeof(int16_t);
 
 			std::string rate_str = std::format("1/{}", desc.speaker->sample_rate);
 			std::string latency_str = std::format("{}/{}", quantum_size, desc.speaker->sample_rate);
@@ -126,9 +127,11 @@ struct pipewire_device : public audio_device
 			                "Audio/Sink",
 			                PW_KEY_MEDIA_ROLE,
 			                "Game",
+			                PW_KEY_PRIORITY_SESSION,
+			                "1700", // wireplumber gives priorities in range 1000-1600 for alsa sinks
+			                PW_KEY_NODE_RATE,
 			                // Set stream rate to match client, preventing PipeWire from doing
 			                // unnecessary resampling which degrades audio quality
-			                PW_KEY_NODE_RATE,
 			                rate_str.c_str(),
 			                // Declare target latency to help PipeWire optimize buffering
 			                PW_KEY_NODE_LATENCY,
@@ -185,7 +188,6 @@ struct pipewire_device : public audio_device
 			// Calculate quantum size: 5ms buffer for low latency while maintaining stability
 			// Smaller buffers (<5ms) risk underruns, larger ones (>10ms) add perceptible latency
 			uint32_t quantum_size = (desc.microphone->sample_rate * 5) / 1000;
-			uint32_t frame_size = desc.microphone->num_channels * sizeof(int16_t);
 
 			std::string rate_str = std::format("1/{}", desc.microphone->sample_rate);
 			std::string latency_str = std::format("{}/{}", quantum_size, desc.microphone->sample_rate);
@@ -206,9 +208,11 @@ struct pipewire_device : public audio_device
 			                "Audio/Source",
 			                PW_KEY_MEDIA_ROLE,
 			                "Game",
+			                PW_KEY_PRIORITY_SESSION,
+			                "2700", // wireplumber gives priorities in range 2000-2600 for alsa sources
+			                PW_KEY_NODE_RATE,
 			                // Set stream rate to match client, preventing PipeWire from doing
 			                // unnecessary resampling which degrades audio quality
-			                PW_KEY_NODE_RATE,
 			                rate_str.c_str(),
 			                // Declare target latency to help PipeWire optimize buffering
 			                PW_KEY_NODE_LATENCY,

@@ -19,8 +19,8 @@
 
 #include "hmd_traits.h"
 
+#include "utils/env.h"
 #include "utils/overloaded.h"
-#include "utils/strings.h"
 #include "xr/to_string.h"
 
 #include <boost/pfr.hpp>
@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <fstream>
 #include <glm/ext/quaternion_trigonometric.hpp>
 #include <limits>
 #include <optional>
@@ -37,108 +38,13 @@
 #include <unordered_map>
 
 #include <spdlog/spdlog.h>
+#include <openxr/openxr.h>
 
 #ifdef __ANDROID__
-#include "utils/wrap_lambda.h"
-
-#include <sys/system_properties.h>
-
-static std::optional<std::string> get_property(const char * property)
-{
-	auto info = __system_property_find(property);
-	if (not info)
-		return std::nullopt;
-
-	std::string result;
-	wrap_lambda cb = [&result](const char * name, const char * value, uint32_t serial) {
-		result = value;
-	};
-
-	__system_property_read_callback(info, cb.userdata_first(), cb);
-	return result;
-}
+#include "android/property.h"
+#include "utils/env.h"
+#include "utils/strings.h"
 #endif
-
-template <typename T>
-std::optional<T> env(std::string_view name);
-
-template <>
-std::optional<std::string> env(std::string_view name)
-{
-#ifdef __ANDROID__
-	auto android_sysprop_name = std::format("debug.wivrn.{}", name);
-	return get_property(android_sysprop_name.c_str());
-#else
-	std::string env_name = "WIVRN_";
-	env_name.reserve(env_name.size() + name.size());
-	for (const auto & c: name)
-		env_name += std::toupper(c);
-	const char * value = std::getenv(env_name.c_str());
-	if (value)
-		return value;
-	return std::nullopt;
-#endif
-}
-
-template <>
-std::optional<uint32_t> env(std::string_view name)
-{
-	const auto value = env<std::string>(name);
-	if (not value)
-		return std::nullopt;
-	try
-	{
-		const unsigned long parsed = std::stoul(*value);
-		if (parsed > std::numeric_limits<uint32_t>::max())
-			return std::nullopt;
-		return static_cast<uint32_t>(parsed);
-	}
-	catch (std::runtime_error & e)
-	{
-		spdlog::warn("failed to parse {} (value: {}: {}", name, *value, e.what());
-		return std::nullopt;
-	}
-}
-
-template <>
-std::optional<bool> env(std::string_view name)
-{
-	const auto value = env<std::string>(name);
-	if (not value)
-		return std::nullopt;
-	if (strcmp(value->c_str(), "1") == 0 || strcasecmp(value->c_str(), "true") == 0 || strcasecmp(value->c_str(), "yes") == 0 || strcasecmp(value->c_str(), "on") == 0)
-		return true;
-	if (strcmp(value->c_str(), "0") == 0 || strcasecmp(value->c_str(), "false") == 0 || strcasecmp(value->c_str(), "no") == 0 || strcasecmp(value->c_str(), "off") == 0)
-		return false;
-	return std::nullopt;
-}
-
-template <>
-std::optional<std::unordered_map<std::string, std::string>> env(std::string_view name)
-{
-	const auto values = env<std::string>(name);
-	if (not values)
-		return std::nullopt;
-
-	std::unordered_map<std::string, std::string> map;
-	for (auto value: utils::split(*values, ","))
-	{
-		if (auto pos = value.find('='); pos != std::string::npos)
-			map.insert(std::make_pair(value.substr(0, pos), value.substr(pos + 1)));
-	}
-
-	return map;
-}
-
-template <>
-std::optional<std::unordered_set<std::string>> env(std::string_view name)
-{
-	const auto values = env<std::string>(name);
-	if (not values)
-		return std::nullopt;
-
-	return std::unordered_set<std::string>{std::from_range, utils::split(*values, ",")};
-}
 
 void hmd_traits::init()
 {
@@ -221,11 +127,13 @@ void hmd_traits::init()
 
 	else if (manufacturer == "Play For Dream" and model == "PFDM MR")
 	{
+		blacklisted_extensions.insert(XR_META_FOVEATION_EYE_TRACKED_EXTENSION_NAME);
 		controller_profile = "yvr-touch-v2";
 	}
 
 	else if (manufacturer == "Pico")
 	{
+		blacklisted_extensions.insert(XR_META_FOVEATION_EYE_TRACKED_EXTENSION_NAME);
 		permissions[feature::eye_gaze] = "com.picovr.permission.EYE_TRACKING";
 		permissions[feature::face_tracking] = "com.picovr.permission.FACE_TRACKING";
 		view_locate = false;
@@ -255,6 +163,13 @@ void hmd_traits::init()
 	{
 		// Accepts OpenXR 1.1 but doesn't actually implement it
 		max_openxr_api_version = XR_API_VERSION_1_0;
+
+		// The runtime auto-switches /user/hand/* between the controller profile and
+		// ext/hand_interaction_ext based on its own hand-vs-controller heuristic, which
+		// flips repeatedly while a controller is actively held, dropping controller button
+		// input whenever hand interaction is briefly active. The runtime can only switch to
+		// a profile the app suggested bindings for, so withhold the extension entirely.
+		blacklisted_extensions.insert(XR_EXT_HAND_INTERACTION_EXTENSION_NAME);
 
 		// Doesn't handle additive blend, so needs specific ray model
 		// Fixed in XR elite firmware version 2.0
@@ -300,6 +215,7 @@ void hmd_traits::init()
 	}
 	if (manufacturer == "samsung")
 	{
+		blacklisted_extensions.insert(XR_META_FOVEATION_EYE_TRACKED_EXTENSION_NAME);
 		if (model == "SM-I610") // Galaxy XR
 		{
 			panel_width_override = 3552;
@@ -309,6 +225,43 @@ void hmd_traits::init()
 			permissions[feature::face_tracking] = "android.permission.FACE_TRACKING";
 		}
 	}
+#else // not android
+	for (const auto & entry: std::filesystem::directory_iterator("/sys/class/drm"))
+	{
+		std::ifstream modes(entry.path() / "modes");
+		if (not modes)
+			continue;
+
+		std::string mode;
+		while (std::getline(modes, mode))
+		{
+			// panel modes are reported as `2*2160x2160_120` etc.
+			if (not mode.starts_with("2*"))
+				// not a HMD
+				continue;
+
+			const auto x = mode.find('x', 2);
+			if (x == std::string::npos)
+				continue;
+
+			try
+			{
+				panel_width_override = std::stoul(mode.substr(2, x - 2));
+				spdlog::info("Detected native panel mode {}, panel width {}", mode, panel_width_override);
+				break;
+			}
+			catch (...)
+			{
+				spdlog::warn("Failed to parse native panel mode {}", mode);
+			}
+		}
+
+		if (panel_width_override > 0)
+			break;
+	}
+
+	// frame: always returns 0,0
+	blacklisted_extensions.insert(XR_META_FOVEATION_EYE_TRACKED_EXTENSION_NAME);
 #endif
 
 	spdlog::info("HMD traits initialized");
@@ -388,7 +341,7 @@ static XrViewConfigurationView scale_view(XrViewConfigurationView view, uint32_t
 	double ratio = double(width) / view.recommendedImageRectWidth;
 	view.recommendedImageRectWidth = width;
 	view.recommendedImageRectHeight *= ratio;
-	spdlog::info("Using panel size: {}x{}", view.recommendedImageRectWidth, view.recommendedImageRectHeight);
+	spdlog::debug("Using panel size: {}x{}", view.recommendedImageRectWidth, view.recommendedImageRectHeight);
 	return view;
 }
 

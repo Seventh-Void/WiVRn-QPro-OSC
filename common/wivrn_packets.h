@@ -61,13 +61,23 @@ enum class device_id : uint8_t
 	RIGHT_GRIP,                   // /user/hand/right/input/grip/pose
 	RIGHT_AIM,                    // /user/hand/right/input/aim/pose
 	RIGHT_PALM,                   // /user/hand/right/palm_ext/pose
-	X_CLICK,                      // /user/hand/left/input/x/click
-	X_TOUCH,                      // /user/hand/left/input/x/touch
-	Y_CLICK,                      // /user/hand/left/input/y/click
-	Y_TOUCH,                      // /user/hand/left/input/y/touch
-	MENU_CLICK,                   // /user/hand/left/input/menu/click
+	DPAD_UP_CLICK,                // /user/hand/left/input/dpad_up/click
+	DPAD_UP_TOUCH,                // /user/hand/left/input/dpad_up/touch
+	DPAD_LEFT_CLICK,              // /user/hand/left/input/dpad_left/click
+	DPAD_LEFT_TOUCH,              // /user/hand/left/input/dpad_left/touch
+	LEFT_X_CLICK,                 // /user/hand/left/input/x/click or /user/hand/left/input/dpad_down/click
+	LEFT_X_TOUCH,                 // /user/hand/left/input/x/touch or /user/hand/left/input/dpad_down/touch
+	LEFT_Y_CLICK,                 // /user/hand/left/input/y/click or /user/hand/left/input/dpad_right/click
+	LEFT_Y_TOUCH,                 // /user/hand/left/input/y/touch or /user/hand/left/input/dpad_right/touch
+	LEFT_MENU_CLICK,              // /user/hand/left/input/{menu,view}/click
+	LEFT_MENU_TOUCH,              // /user/hand/left/input/{menu,view}/touch
+	LEFT_SYSTEM_CLICK,            // /user/hand/left/input/system/click
+	LEFT_SYSTEM_TOUCH,            // /user/hand/left/input/system/touch
+	LEFT_BUMPER_CLICK,            // /user/hand/left/input/bumper/click
+	LEFT_BUMPER_TOUCH,            // /user/hand/left/input/bumper/touch
 	LEFT_SQUEEZE_CLICK,           // /user/hand/left/input/squeeze/click
 	LEFT_SQUEEZE_FORCE,           // /user/hand/left/input/squeeze/force
+	LEFT_SQUEEZE_TOUCH,           // /user/hand/left/input/squeeze/touch
 	LEFT_SQUEEZE_VALUE,           // /user/hand/left/input/squeeze/value
 	LEFT_TRIGGER_CLICK,           // /user/hand/left/input/trigger/click
 	LEFT_TRIGGER_VALUE,           // /user/hand/left/input/trigger/value
@@ -101,9 +111,19 @@ enum class device_id : uint8_t
 	A_TOUCH,                      // /user/hand/right/input/a/touch
 	B_CLICK,                      // /user/hand/right/input/b/click
 	B_TOUCH,                      // /user/hand/right/input/b/touch
-	SYSTEM_CLICK,                 // /user/hand/right/input/system/click
+	RIGHT_X_CLICK,                // /user/hand/right/input/x/click
+	RIGHT_X_TOUCH,                // /user/hand/right/input/x/touch
+	RIGHT_Y_CLICK,                // /user/hand/right/input/y/click
+	RIGHT_Y_TOUCH,                // /user/hand/right/input/y/touch
+	RIGHT_MENU_CLICK,             // /user/hand/right/input/menu/click
+	RIGHT_MENU_TOUCH,             // /user/hand/right/input/menu/touch
+	RIGHT_SYSTEM_CLICK,           // /user/hand/right/input/system/click
+	RIGHT_SYSTEM_TOUCH,           // /user/hand/right/input/system/touch
+	RIGHT_BUMPER_CLICK,           // /user/hand/right/input/bumper/click
+	RIGHT_BUMPER_TOUCH,           // /user/hand/right/input/bumper/touch
 	RIGHT_SQUEEZE_CLICK,          // /user/hand/right/input/squeeze/click
 	RIGHT_SQUEEZE_FORCE,          // /user/hand/right/input/squeeze/force
+	RIGHT_SQUEEZE_TOUCH,          // /user/hand/right/input/squeeze/touch
 	RIGHT_SQUEEZE_VALUE,          // /user/hand/right/input/squeeze/value
 	RIGHT_TRIGGER_CLICK,          // /user/hand/right/input/trigger/click
 	RIGHT_TRIGGER_VALUE,          // /user/hand/right/input/trigger/value
@@ -134,10 +154,14 @@ enum class device_id : uint8_t
 	RIGHT_GRASP_VALUE,            // /user/hand/right/input/grasp_ext/value
 	RIGHT_GRASP_READY,            // /user/hand/right/input/grasp_ext/ready_ext
 	EYE_GAZE,                     // /user/eyes_ext/input/gaze_ext/pose
-	LEFT_HAND,                    // identify hand tracking
-	RIGHT_HAND,                   // identify hand tracking
-	BODY,                         // identify body tracking
-	FACE,                         // identify face tracking
+
+	LEFT_CONTROLLER,               // identify controller
+	RIGHT_CONTROLLER,              // identify controller
+	LEFT_HAND = LEFT_CONTROLLER,   // identify hand tracking
+	RIGHT_HAND = RIGHT_CONTROLLER, // identify hand tracking
+	BODY,                          // identify body tracking
+	FACE,                          // identify face tracking
+	GAMEPAD,                       // identify gamepad
 
 	// Gamepad, microsoft/xbox_controller profile (/user/gamepad)
 	GAMEPAD_MENU_CLICK,             // /user/gamepad/input/menu/click
@@ -190,6 +214,7 @@ enum class interaction_profile : uint8_t
 	yvr_touch_controller_yvr,
 	samsung_odyssey_controller,
 	valve_index_controller,
+	valve_frame_controller_valve,
 };
 
 enum video_codec
@@ -199,6 +224,14 @@ enum video_codec
 	hevc = h265,
 	av1,
 	raw,
+};
+
+struct video_codec_capability
+{
+	video_codec codec;
+	bool supports_10bit;
+
+	bool operator==(const video_codec_capability &) const = default;
 };
 
 enum class stream_tab : uint8_t
@@ -317,7 +350,7 @@ struct headset_info_packet
 	};
 	std::optional<audio_description> speaker;
 	std::optional<audio_description> microphone;
-	std::array<XrFovf, 2> fov;
+	bool battery_status; // supports XR_EXT_interaction_profile_battery_state_display, for reporting controller/gamepad battery status
 	bool hand_tracking;
 	bool eye_gaze;
 	bool palm_pose;
@@ -327,8 +360,8 @@ struct headset_info_packet
 	body_type body_tracking;
 	// htc body only
 	uint32_t num_generic_trackers;
-	std::vector<video_codec> supported_codecs; // from preferred to least preferred
-	std::optional<uint8_t> bit_depth;
+	std::vector<video_codec_capability> supported_codecs; // from preferred to least preferred
+	std::optional<uint8_t> bit_depth;                     // explicit preference
 	std::string system_name;
 
 	// Used for the application list
@@ -370,6 +403,11 @@ inline uint8_t to_pose_flags(XrSpaceLocationFlags location_flags, XrSpaceVelocit
 		flags |= pose_flags::angular_velocity_valid;
 	return flags;
 }
+
+struct foveation
+{
+	std::array<XrVector2f, 2> angles; // Per-eye x/y view angles in radians
+};
 
 struct tracking
 {
@@ -451,6 +489,10 @@ struct hand_tracking
 	{
 		left,
 		right,
+
+		// with data_source
+		left_controller,
+		right_controller,
 	};
 	struct pose
 	{
@@ -631,8 +673,8 @@ struct feedback
 
 struct battery
 {
-	float charge;
-	bool present;
+	device_id device;
+	std::optional<float> charge;
 	bool charging;
 };
 
@@ -656,13 +698,6 @@ struct user_presence_changed
 struct stream_tab_changed
 {
 	stream_tab tab;
-};
-
-struct override_foveation_center
-{
-	bool enabled;
-	float pitch;
-	float distance;
 };
 
 struct get_application_list
@@ -715,13 +750,13 @@ using packets = std::variant<
         session_state_changed,
         user_presence_changed,
         stream_tab_changed,
-        override_foveation_center,
         get_application_list,
         start_app,
         get_running_applications,
         set_active_application,
         hid::input,
-        stop_application>;
+        stop_application,
+        foveation>;
 } // namespace from_headset
 
 namespace to_headset

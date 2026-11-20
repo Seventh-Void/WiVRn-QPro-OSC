@@ -50,6 +50,12 @@ enum class feature
 	body_tracking,
 };
 
+enum class posture
+{
+	standing,
+	seated,
+};
+
 class configuration
 {
 public:
@@ -72,12 +78,15 @@ public:
 	uint8_t bit_depth = 10;
 
 	bool passthrough_enabled = false;
+	// XR_META_boundary_visibility, the boundary is always shown outside passthrough
+	bool passthrough_boundary_enabled = false;
 	bool mic_unprocessed_audio = false;
 
 	// Input forwarding, per device. Off by default; only effective if the server permits it.
 	bool forward_keyboard = false;
 	bool forward_mouse = false;
 	bool forward_gamepad = false;
+	bool emulated_gamepad = false;
 
 	std::underlying_type_t<wivrn::from_headset::body_part_mask> body_part_mask = ~0;
 
@@ -126,10 +135,16 @@ public:
 	bool check_feature(feature f) const;
 	void set_feature(feature f, bool state);
 
+	static constexpr float default_height_offset_standing = 0;
+	static constexpr float default_height_offset_seated = 0.45;
+
 private:
 	mutable std::mutex mutex;
 	std::map<feature, bool> features;
 	std::optional<float> stream_scale;
+	float height_offset_standing = default_height_offset_standing;
+	float height_offset_seated = default_height_offset_seated;
+	posture default_posture = posture::standing;
 
 	// table of scalar settings shared by save()/load(); non-scalar settings are explicit
 	static const std::vector<config_field> & config_fields();
@@ -143,6 +158,12 @@ public:
 	void set_stream_scale(float);
 	float get_stream_scale() const;
 	float get_default_stream_scale() const;
+
+	float get_height_offset() const;
+	void set_height_offset(float);
+
+	posture get_posture() const;
+	void set_posture(posture);
 
 	uint32_t max_bitrate(bool extended) const
 	{

@@ -48,6 +48,13 @@ class session : public utils::handle<XrSession, xrDestroySession>
 
 	PFN_xrPerfSettingsSetPerformanceLevelEXT xrPerfSettingsSetPerformanceLevelEXT = nullptr;
 
+	PFN_xrRequestBoundaryVisibilityMETA xrRequestBoundaryVisibilityMETA = nullptr;
+	XrBoundaryVisibilityMETA runtime_boundary_visibility = XR_BOUNDARY_VISIBILITY_NOT_SUPPRESSED_META;
+	bool passthrough_boundary_enabled = true;
+	bool boundary_request_failed = false;
+
+	void update_boundary_visibility();
+
 public:
 	session() = default;
 	session(instance &, system &, vk::raii::Instance &, vk::raii::PhysicalDevice &, vk::raii::Device &, thread_safe<vk::raii::Queue> & queue, int queue_family_index);
@@ -55,7 +62,7 @@ public:
 	std::vector<XrReferenceSpaceType> get_reference_spaces() const;
 	space create_reference_space(XrReferenceSpaceType ref, const XrPosef & pose = {{0, 0, 0, 1}, {0, 0, 0}});
 	space create_action_space(XrAction action, const XrPosef & pose = {{0, 0, 0, 1}, {0, 0, 0}});
-	hand_tracker create_hand_tracker(XrHandEXT hand, XrHandJointSetEXT hand_joint_set = XR_HAND_JOINT_SET_DEFAULT_EXT);
+	hand_tracker create_hand_tracker(XrHandEXT hand, std::span<XrHandTrackingDataSourceEXT> sources = {}, XrHandJointSetEXT hand_joint_set = XR_HAND_JOINT_SET_DEFAULT_EXT);
 
 	std::vector<vk::Format> get_swapchain_formats() const;
 
@@ -99,5 +106,12 @@ public:
 	}
 
 	void set_performance_level(XrPerfSettingsDomainEXT, XrPerfSettingsLevelEXT);
+
+	bool boundary_visibility_supported() const
+	{
+		return xrRequestBoundaryVisibilityMETA;
+	}
+	void set_passthrough_boundary_enabled(bool);
+	void on_boundary_visibility_changed(XrBoundaryVisibilityMETA);
 };
 } // namespace xr

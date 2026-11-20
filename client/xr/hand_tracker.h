@@ -22,6 +22,8 @@
 #include "utils/handle.h"
 #include <array>
 #include <optional>
+#include <span>
+#include <utility>
 #include <vector>
 #include <openxr/openxr.h>
 
@@ -34,6 +36,13 @@ class hand_tracker : public utils::handle<XrHandTrackerEXT>
 {
 public:
 	using joint = std::pair<XrHandJointLocationEXT, XrHandJointVelocityEXT>;
+	using joint_array = std::array<joint, XR_HAND_JOINT_COUNT_EXT>;
+
+	struct located_hand
+	{
+		std::optional<joint_array> joints;
+		std::optional<XrHandTrackingDataSourceEXT> data_source;
+	};
 
 	struct mesh_data
 	{
@@ -51,15 +60,22 @@ public:
 private:
 	PFN_xrLocateHandJointsEXT xrLocateHandJointsEXT{};
 	PFN_xrGetHandMeshFB xrGetHandMeshFB{};
+	bool use_data_source = false;
 	std::optional<mesh_data> cached_hand_mesh_fb;
 	bool hand_mesh_fb_fetched = false;
+	XrHandEXT hand_;
 
 public:
-	hand_tracker(instance & inst, session & session, const XrHandTrackerCreateInfoEXT & info);
+	hand_tracker(instance & inst, session & session, const XrHandTrackerCreateInfoEXT & info, std::span<XrHandTrackingDataSourceEXT> sources = {});
 
-	std::optional<std::array<joint, XR_HAND_JOINT_COUNT_EXT>> locate(XrSpace space, XrTime time);
+	located_hand locate(XrSpace space, XrTime time);
 	const mesh_data * mesh();
 
-	static bool check_flags(const std::array<joint, XR_HAND_JOINT_COUNT_EXT> & joints, XrSpaceLocationFlags position, XrSpaceVelocityFlags velocity);
+	static bool check_flags(const joint_array & joints, XrSpaceLocationFlags position, XrSpaceVelocityFlags velocity);
+
+	XrHandEXT hand() const
+	{
+		return hand_;
+	}
 };
 } // namespace xr
