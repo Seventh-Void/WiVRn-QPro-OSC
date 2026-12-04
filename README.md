@@ -467,7 +467,7 @@ Follow the wizard in the PC dashboard to install the client on your VR headset.
 It should either lead you to the [Meta Store](https://www.meta.com/experiences/7959676140827574/) (for Meta Quest headsets) or to download the correct APK (for other headsets).
 
 > [!WARNING]
-> The VR client and PC server need to be on the same version of WiVRn
+> The VR client and PC server must use the same WiVRn protocol. For development builds, compare the full version string, including the Git commit suffix (for example, `26.8-42-g1234afe`); the release prefix alone (for example, `26.8`) does not identify the build.
 
 > [!TIP]
 > If the headset fails to connect to the computer, see [troubleshooting](#troubleshooting).
@@ -555,7 +555,7 @@ If the server list is empty in the headset app:
 <details><summary>My headset does not connect to my computer</summary>
   
 - If you have a firewall, check that port 9757 (UDP and TCP) is open
-- The server and client must be the same version.</details>
+- If the app reports an incompatible server protocol, compare the full version shown in the headset app's About screen with the server's startup log. Package metadata may show only the release prefix. For development builds, use client and server built from the same source revision. If multiple builds are installed, make sure you start the intended server.</details>
 
 <details><summary>How do I use a wired connection manually?</summary>
 
