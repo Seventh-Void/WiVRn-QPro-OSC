@@ -455,13 +455,13 @@ Turn it on in the WayVR dashboard → **Settings** → **Overlays** → **Device
 
 ### Tracker hotplug (beta)
 
-Lighthouse devices normally have to be on when the server starts. Trackers you list by serial number can be switched on later. Add them to `~/.config/wivrn/config.json` and restart the server:
+Lighthouse devices normally have to be on when the server starts. With `use-steamvr-lh`, trackers you list by serial number can be switched on later. Add them to `~/.config/wivrn/config.json` and restart the server:
 
 ```json
 "lh-hotplug-trackers": ["LHR-12345678", "LHR-9ABCDEF0"]
 ```
 
-Your trackers' serial numbers are the `lhr-…` folder names in `~/.local/share/Steam/config/lighthouse/` (write them in capitals). **Controllers and base stations still have to be on at startup.**
+Your trackers' serial numbers are the `lhr-…` folder names in `~/.local/share/Steam/config/lighthouse/` (write them in capitals). **Controllers and base stations still have to be on at startup.** A listed tracker holds its place from server start, even while off, so games may see a tracker that isn't tracking: list only ones you use.
 
 ### Dashboard button (beta)
 
