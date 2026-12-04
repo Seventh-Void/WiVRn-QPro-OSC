@@ -25,6 +25,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
+#include <QFileInfo>
 #include <QTimer>
 #include <QtLogging>
 #include <cassert>
@@ -40,6 +41,16 @@ using namespace std::chrono_literals;
 static QString server_path()
 {
 	return QCoreApplication::applicationDirPath() + "/wivrn-server";
+}
+
+bool wivrn_server::deviceStatusAvailable() const
+{
+	return not wivrn::is_flatpak() and QFileInfo(QCoreApplication::applicationDirPath() + "/wivrn-device-status").isExecutable();
+}
+
+bool wivrn_server::open_device_status()
+{
+	return deviceStatusAvailable() and QProcess::startDetached(QCoreApplication::applicationDirPath() + "/wivrn-device-status", {});
 }
 
 wivrn_server::wivrn_server(QObject * parent) :

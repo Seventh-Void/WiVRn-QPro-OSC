@@ -1,0 +1,172 @@
+--- a/dash-frontend/assets/gui/dashboard.xml
++++ b/dash-frontend/assets/gui/dashboard.xml
+@@ -151,6 +151,10 @@
+             <rectangle position="absolute" width="99%" height="2" color="highlight(opacity-0.2)" round="4" />
+           </div>
+ 
++          <div position="absolute" width="100%" height="100%" align_items="center" justify_content="center" interactable="0">
++            <image id="wivrn_devices" width="360" height="36" />
++          </div>
++
+           <!-- Left bottom side -->
+           <div margin_left="8" align_items="center">
+             <BottomButton id="btn_power" tooltip="POWER_OPTIONS.TITLE" src_builtin="@/dashboard/power.svg"/>
+--- a/dash-frontend/src/lib.rs
++++ b/dash-frontend/src/lib.rs
+@@ -1,4 +1,5 @@
+ mod assets;
++mod device_strip;
+ pub mod frontend;
+ mod tab;
+ mod test;
+--- a/dash-frontend/src/frontend.rs
++++ b/dash-frontend/src/frontend.rs
+@@ -6,7 +6,7 @@
+ use wgui::{
+ 	assets::{AssetPathRef, AssetProvider},
+ 	components::{ComponentTrait, button::ComponentButton},
+-	event::{CallbackDataCommon, StyleSetRequest},
++	event::{CallbackDataCommon, EventAlterables, StyleSetRequest},
+ 	font_config::WguiFontConfig,
+ 	globals::WguiGlobals,
+ 	i18n::Translation,
+@@ -16,7 +16,7 @@
+ 	taffy::{self},
+ 	task::Tasks,
+ 	theme::WguiTheme,
+-	widget::{label::WidgetLabel, rectangle::WidgetRectangle, sprite::WidgetSprite},
++	widget::{image::WidgetImage, label::WidgetLabel, rectangle::WidgetRectangle, sprite::WidgetSprite},
+ 	windowing::{
+ 		context_menu::{self, ContextMenu},
+ 		window::{WguiWindow, WguiWindowParams, WguiWindowParamsExtra, WguiWindowPlacement},
+@@ -33,6 +33,7 @@
+ 
+ use crate::{
+ 	assets,
++	device_strip::DeviceStrip,
+ 	tab::{
+ 		Tab, TabType, apps::TabApps, donate::TabDonate, games::TabGames, home::TabHome, monado::TabMonado,
+ 		settings::TabSettings, welcome::TabWelcome,
+@@ -47,6 +48,7 @@
+ 
+ pub struct FrontendWidgets {
+ 	id_label_time: WidgetID,
++	id_wivrn_devices: WidgetID,
+ 	id_rect_content: WidgetID,
+ 	id_sprite_titlebar_icon: WidgetID,
+ 	id_label_titlebar_title: WidgetID,
+@@ -73,6 +75,7 @@
+ 	ticks: u32,
+ 
+ 	widgets: FrontendWidgets,
++	device_strip: Option<DeviceStrip>,
+ 	popup_manager: PopupManager,
+ 	toast_manager: ToastManager,
+ 	timestep: Timestep,
+@@ -183,6 +186,7 @@
+ 		tasks.push(FrontendTask::SetTab(init_tab));
+ 
+ 		let id_label_time = state.get_widget_id("label_time")?;
++		let id_wivrn_devices = state.get_widget_id("wivrn_devices")?;
+ 		let id_rect_content = state.get_widget_id("rect_content")?;
+ 		let id_sprite_titlebar_icon = state.get_widget_id("sprite_titlebar_icon")?;
+ 		let id_label_titlebar_title = state.get_widget_id("label_titlebar_title")?;
+@@ -199,10 +203,12 @@
+ 			ticks: 0,
+ 			widgets: FrontendWidgets {
+ 				id_label_time,
++				id_wivrn_devices,
+ 				id_rect_content,
+ 				id_sprite_titlebar_icon,
+ 				id_label_titlebar_title,
+ 			},
++			device_strip: if params.has_monado { DeviceStrip::start() } else { None },
+ 			timestep,
+ 			interface: params.interface,
+ 			popup_manager,
+@@ -353,6 +359,8 @@
+ 			}
+ 		}
+ 
++		self.update_device_strip()?;
++
+ 		let layout_result = self.layout.update(&mut LayoutUpdateParams {
+ 			size: Vec2::new(params.width, params.height),
+ 			timestep_alpha: params.timestep_alpha,
+@@ -364,6 +372,21 @@
+ 		})
+ 	}
+ 
++	fn update_device_strip(&mut self) -> anyhow::Result<()> {
++		let Some(frame) = self.device_strip.as_ref().and_then(DeviceStrip::take_frame) else {
++			return Ok(());
++		};
++		let image = CustomGlyphData::from_bytes_raster(&self.globals, "wivrn-device-strip.png", &frame)?;
++		let mut alterables = EventAlterables::default();
++		self
++			.layout
++			.state
++			.widgets
++			.cast_as::<WidgetImage>(self.widgets.id_wivrn_devices)?
++			.set_content(&mut alterables, Some(image));
++		self.layout.process_alterables(alterables)
++	}
++
+ 	fn update_time(&mut self, data: &mut T) -> anyhow::Result<()> {
+ 		{
+ 			let mut common = self.layout.common();
+--- /dev/null
++++ b/dash-frontend/src/device_strip.rs
+@@ -0,0 +1,52 @@
++use std::{
++	io::{BufReader, Read},
++	process::{Child, Command, Stdio},
++	sync::{Arc, Mutex},
++};
++
++pub struct DeviceStrip {
++	child: Child,
++	latest: Arc<Mutex<Option<Vec<u8>>>>,
++}
++
++impl DeviceStrip {
++	pub fn start() -> Option<Self> {
++		let mut child = Command::new("/usr/bin/wivrn-device-status")
++			.arg("--wayvr-strip")
++			.stdin(Stdio::null())
++			.stdout(Stdio::piped())
++			.spawn()
++			.ok()?;
++		let mut output = BufReader::new(child.stdout.take()?);
++		let latest = Arc::new(Mutex::new(None));
++		let incoming = Arc::clone(&latest);
++		std::thread::spawn(move || {
++			let mut header = [0; 4];
++			while output.read_exact(&mut header).is_ok() {
++				let size = u32::from_le_bytes(header) as usize;
++				if size == 0 || size > 128 * 1024 {
++					break;
++				}
++				let mut frame = vec![0; size];
++				if output.read_exact(&mut frame).is_err() {
++					break;
++				}
++				if let Ok(mut slot) = incoming.lock() {
++					*slot = Some(frame);
++				}
++			}
++		});
++		Some(Self { child, latest })
++	}
++
++	pub fn take_frame(&self) -> Option<Vec<u8>> {
++		self.latest.try_lock().ok()?.take()
++	}
++}
++
++impl Drop for DeviceStrip {
++	fn drop(&mut self) {
++		let _ = self.child.kill();
++		let _ = self.child.wait();
++	}
++}

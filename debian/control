@@ -73,6 +73,7 @@ Depends:
  qml6-module-qtquick-controls,
  qml6-module-qtquick-dialogs,
  qml6-module-qtquick-layouts,
+ python3-pyqt6,
  qml6-module-qtquick-templates,
  qt6-svg-plugins,
 Recommends:

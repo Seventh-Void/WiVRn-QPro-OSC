@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=WiVRn Device Status
+Comment=View WiVRn devices and application frame timing
+Exec=@KDE_INSTALL_FULL_BINDIR@/wivrn-device-status
+Icon=io.github.wivrn.wivrn
+Type=Application
+NoDisplay=true
+Categories=Utility;

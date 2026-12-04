@@ -1,55 +1,66 @@
 --- a/dash-frontend/src/tab/settings/mod.rs
 +++ b/dash-frontend/src/tab/settings/mod.rs
-@@ -36,6 +36,7 @@
+@@ -38,6 +38,7 @@
  mod tab_autostart_apps;
  mod tab_controls;
- mod tab_features;
+ mod tab_diagnostics;
 +mod tab_fpsvr;
- mod tab_look_and_feel;
+ mod tab_general;
+ mod tab_hid;
  mod tab_misc;
- mod tab_skybox;
-@@ -47,6 +48,7 @@
+@@ -51,6 +52,7 @@
  	AutostartApps,
  	Controls,
- 	Features,
+ 	Diagnostics,
 +	FpsStats,
- 	LookAndFeel,
+ 	General,
+ 	Hid,
  	Misc,
- 	Skybox,
-@@ -60,6 +62,7 @@
- 			"autostart_apps" => Some(TabNameEnum::AutostartApps),
- 			"controls" => Some(TabNameEnum::Controls),
- 			"features" => Some(TabNameEnum::Features),
-+			"fpsvr" => Some(TabNameEnum::FpsStats),
- 			"look_and_feel" => Some(TabNameEnum::LookAndFeel),
- 			"misc" => Some(TabNameEnum::Misc),
- 			"skybox" => Some(TabNameEnum::Skybox),
-@@ -731,6 +734,9 @@
+@@ -71,6 +73,7 @@
+ 			"overlays" => TabNameEnum::Overlays,
+ 			"statistics" => TabNameEnum::Statistics,
+ 			"diagnostics" => TabNameEnum::Diagnostics,
++			"fpsvr" => TabNameEnum::FpsStats,
+ 			"troubleshooting" => TabNameEnum::Troubleshooting,
+ 			_ => unreachable!(), /* wants panic */
+ 		}
+@@ -617,6 +620,9 @@
  			TabNameEnum::Troubleshooting => {
  				self.current_tab = Some(Box::new(tab_troubleshooting::State::mount(settings_mount_params)?));
  			}
 +			TabNameEnum::FpsStats => {
 +				self.current_tab = Some(Box::new(tab_fpsvr::State::mount(settings_mount_params)?));
 +			}
- 			TabNameEnum::Skybox => {
- 				self.current_tab = Some(Box::new(tab_skybox::State::mount(settings_mount_params)?));
+ 			TabNameEnum::Statistics => {
+ 				self.current_tab = Some(Box::new(tab_statistics::State::mount(settings_mount_params)?));
  			}
---- a/dash-frontend/src/tab/settings/tab_fpsvr.rs
+--- a/dash-frontend/src/tab/settings/macros.rs
++++ b/dash-frontend/src/tab/settings/macros.rs
+@@ -327,6 +327,11 @@
+ }
+ 
+ pub enum DropdownAction {
++	FpsMode {
++		id_label: Rc<str>,
++		mode: &'static str,
++		title: &'static str,
++	},
+ 	WhisperModels {
+ 		id_label: Rc<str>,
+ 		file_name: Option<&'static str>,
+--- /dev/null
 +++ b/dash-frontend/src/tab/settings/tab_fpsvr.rs
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,249 @@
 +//! Settings of the fpsVR-style stats on the watch (contrib/wayvr-fpsvr in WiVRn-QPro-OSC).
 +//! Everything is written straight to files that the `wayvr-stats` script re-reads every 2 s,
 +//! so changes apply live: ~/.config/wayvr-stats/settings.json, plus the master switch
 +//! "wayvr-stats" in ~/.config/wivrn/config.json (also set by the WiVRn dashboard).
 +
-+use std::{path::PathBuf, rc::Rc};
++use std::path::PathBuf;
 +
 +use serde_json::{Map, Value};
 +use wgui::{
-+	components::{
-+		button::{ButtonClickEvent, ComponentButton},
-+		checkbox::ComponentCheckbox,
-+	},
++	components::checkbox::ComponentCheckbox,
 +	i18n::Translation,
 +	layout::WidgetID,
 +	log::LogErr,
@@ -59,9 +70,12 @@
 +};
 +use wlx_common::{config::GeneralConfig, dash_interface::ConfigChangeKind};
 +
-+use crate::tab::settings::{
-+	SettingsMountParams, SettingsTab, Task, horiz_cell,
-+	macros::{MacroParams, options_category},
++use crate::{
++	tab::settings::{
++		SettingsMountParams, SettingsTab, Task, horiz_cell,
++		macros::{DropdownAction, MacroParams, options_category},
++	},
++	util::wgui_simple,
 +};
 +
 +/// (key in "show", label) of each element that can be turned off in Full mode
@@ -140,11 +154,10 @@
 +	checked: bool,
 +	on_toggle: impl Fn(bool) + 'static,
 +) -> anyhow::Result<()> {
-+	let id = mp.idx.to_string();
-+	mp.idx += 1;
++	let id = mp.gen_id();
 +
 +	let mut params = TemplateParams::new();
-+	params.insert("id", &id);
++	params.insert("id", id.clone());
 +	params.insert("text", text);
 +	params.insert("checked", if checked { "1" } else { "0" });
 +	if let Some(tooltip) = tooltip {
@@ -168,20 +181,16 @@
 +impl SettingsTab for State {
 +	fn context_menu_custom(
 +		&mut self,
-+		action: Rc<str>,
++		action: &DropdownAction,
 +		_config: &mut GeneralConfig,
 +		_change_kind: &mut Option<ConfigChangeKind>,
 +		layout: &mut wgui::layout::Layout,
 +		state: &mut wgui::parser::ParserState,
 +	) -> anyhow::Result<()> {
-+		// ";fpsvr_mode;<dropdown id>;<mode>"
-+		let mut parts = action.splitn(4, ';').skip(1);
-+		if let (Some("fpsvr_mode"), Some(id), Some(mode)) = (parts.next(), parts.next(), parts.next())
-+			&& let Some((_, title)) = MODES.iter().find(|(m, _)| *m == mode)
-+		{
++		if let DropdownAction::FpsMode { id_label, mode, title } = action {
 +			let mut common = layout.common();
-+			let mut label = state.fetch_widget_as::<WidgetLabel>(common.state, &format!("{id}_value"))?;
-+			label.set_text(&mut common, Translation::from_raw_text(title));
++			let mut label = state.fetch_widget_as::<WidgetLabel>(common.state, id_label)?;
++			label.set_text(&mut common, Translation::from_raw_text(*title));
 +			let mode = mode.to_string();
 +			update_file(settings_path(), move |s| {
 +				s.insert("mode".into(), Value::String(mode));
@@ -204,7 +213,7 @@
 +		}
 +		let enabled = read_object(&wivrn_config_path()).get("wayvr-stats").and_then(Value::as_bool) != Some(false);
 +
-+		let c = options_category(par.mp, par.id_parent, "APP_SETTINGS.FPS_STATS", "dashboard/usage.svg")?;
++		let c = options_category(par.mp, par.id_parent, "APP_SETTINGS.FPS_STATS", "@/dashboard/barchart.svg")?;
 +
 +		checkbox(
 +			par.mp,
@@ -226,42 +235,41 @@
 +		// Mode dropdown
 +		{
 +			let mp = &mut *par.mp;
-+			let id = mp.idx.to_string();
-+			mp.idx += 1;
-+			let mut params = TemplateParams::new();
-+			params.insert("id", &id);
-+			params.insert("text", "Mode");
-+			let id_cell = horiz_cell(mp.layout, c)?;
-+			mp.parser_state
-+				.instantiate_template(mp.doc_params, "DropdownButton", mp.layout, id_cell, params)?;
-+
++			let id_label = mp.gen_id();
++			let parent = horiz_cell(mp.layout, c)?;
 +			let mode = settings.get("mode").and_then(Value::as_str).unwrap_or("full");
-+			let title = MODES.iter().find(|(m, _)| *m == mode).unwrap_or(&MODES[0]).1;
-+			{
-+				let mut label = mp
-+					.parser_state
-+					.fetch_widget_as::<WidgetLabel>(&mp.layout.state, &format!("{id}_value"))?;
-+				label.set_text_simple(&mut mp.layout.state.globals.get(), Translation::from_raw_text(title));
-+			}
-+			let btn = mp.parser_state.fetch_component_as::<ComponentButton>(&id)?;
-+			btn.on_click(Rc::new({
-+				let tasks = mp.tasks.clone();
-+				move |_common, e: ButtonClickEvent| {
-+					tasks.push(Task::OpenContextMenu(
-+						e.mouse_pos_absolute.unwrap_or_default(),
-+						MODES
-+							.iter()
-+							.map(|(mode, title)| context_menu::Cell {
-+								action_name: Some(format!(";fpsvr_mode;{id};{mode}").into()),
-+								title: Translation::from_raw_text(title),
-+								tooltip: None,
-+								attribs: vec![],
-+							})
-+							.collect(),
-+					));
-+					Ok(())
-+				}
-+			}));
++			let current = MODES.iter().find(|(m, _)| *m == mode).unwrap_or(&MODES[0]).1;
++			let cells = MODES
++				.iter()
++				.map(|&(mode, title)| {
++					context_menu::Cell::Button(context_menu::Button {
++						title: Translation::from_raw_text(title),
++						action: DropdownAction::FpsMode {
++							id_label: id_label.clone(),
++							mode,
++							title,
++						}
++						.into_cell(),
++						..Default::default()
++					})
++				})
++				.collect();
++			let tasks = mp.tasks.clone();
++			wgui_simple::mount_dropdown(wgui_simple::MountDropdownParams {
++				layout: mp.layout,
++				parser_state: mp.parser_state,
++				doc_params: mp.doc_params,
++				parent,
++				current_text: Translation::from_raw_text(current),
++				cells,
++				sprite_src: None,
++				id_label: &id_label,
++				text: Some("Mode"),
++				translation: None,
++				tooltip: None,
++				min_width: None,
++				on_open: Box::new(move |evt| tasks.push(Task::OpenDropdown(evt))),
++			})?;
 +		}
 +
 +		checkbox(
@@ -277,7 +285,7 @@
 +			},
 +		)?;
 +
-+		let c2 = options_category(par.mp, par.id_parent, "APP_SETTINGS.FPS_STATS_SHOW", "dashboard/eye.svg")?;
++		let c2 = options_category(par.mp, par.id_parent, "APP_SETTINGS.FPS_STATS_SHOW", "@/dashboard/eye.svg")?;
 +		for (key, text) in ELEMENTS {
 +			checkbox(par.mp, c2, text, None, shown(&settings, key), move |on| {
 +				update_file(settings_path(), move |s| {
@@ -294,19 +302,19 @@
 +}
 --- a/dash-frontend/assets/gui/tab/settings.xml
 +++ b/dash-frontend/assets/gui/tab/settings.xml
-@@ -69,6 +69,7 @@
-         <Tab macro="tab_style" name="space_drag" translation="APP_SETTINGS.SPACE_DRAG" sprite_src_builtin="dashboard/drag.svg" />
-         <Tab macro="tab_style" name="misc" translation="APP_SETTINGS.MISC" sprite_src_builtin="dashboard/blocks.svg" />
-         <Tab macro="tab_style" name="autostart_apps" translation="APP_SETTINGS.AUTOSTART_APPS" sprite_src_builtin="dashboard/apps.svg" />
-+        <Tab macro="tab_style" name="fpsvr" translation="APP_SETTINGS.FPS_STATS" sprite_src_builtin="dashboard/usage.svg" />
-         <Tab macro="tab_style" name="troubleshooting" translation="APP_SETTINGS.TROUBLESHOOTING" sprite_src_builtin="dashboard/cpu.svg" />
-       </Tabs>
-       <div flex_wrap="wrap" justify_content="stretch" gap="4" id="settings_root" width="100%">
+@@ -114,6 +114,7 @@
+           <Tab macro="tab_style" name="misc" translation="APP_SETTINGS.MISC" sprite_src_builtin="@/dashboard/blocks.svg" />
+           <Tab macro="tab_style" name="autostart_apps" translation="APP_SETTINGS.AUTOSTART_APPS" sprite_src_builtin="@/dashboard/apps.svg" />
+           <Tab macro="tab_style" name="statistics" translation="APP_SETTINGS.STATISTICS" sprite_src_builtin="@/dashboard/barchart.svg" />
++          <Tab macro="tab_style" name="fpsvr" translation="APP_SETTINGS.FPS_STATS" sprite_src_builtin="@/dashboard/barchart.svg" />
+           <Tab macro="tab_style" name="diagnostics" translation="APP_SETTINGS.DIAGNOSTICS.TITLE" sprite_src_builtin="@/dashboard/diagnostics.svg" />
+           <Tab macro="tab_style" name="troubleshooting" translation="APP_SETTINGS.TROUBLESHOOTING" sprite_src_builtin="@/dashboard/cpu.svg" />
+         </Tabs>
 --- a/dash-frontend/assets/lang/en.json
 +++ b/dash-frontend/assets/lang/en.json
-@@ -224,6 +224,8 @@
- 		"SPACE_GRAVITY_FLOOR_HEIGHT_HELP": "The Y position where the floor is. Gravity stops when you reach this height.",
- 		"SPACE_ROTATE_UNLOCKED": "Allow space rotate on all axes",
+@@ -255,6 +255,8 @@
+ 		"SESSION_TIME": "Session time",
+ 		"STATISTICS": "Statistics",
  		"TROUBLESHOOTING": "Troubleshooting",
 +		"FPS_STATS": "FPS stats",
 +		"FPS_STATS_SHOW": "FPS stats: show",

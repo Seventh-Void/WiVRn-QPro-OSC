@@ -181,6 +181,9 @@ public:
 	Q_INVOKABLE void stop_server();
 	Q_INVOKABLE void restart_server();
 	Q_INVOKABLE void open_server_logs();
+	Q_PROPERTY(bool deviceStatusAvailable READ deviceStatusAvailable CONSTANT)
+	bool deviceStatusAvailable() const;
+	Q_INVOKABLE bool open_device_status();
 
 	// Authentication
 	Q_PROPERTY(QString pin READ pin NOTIFY pinChanged)

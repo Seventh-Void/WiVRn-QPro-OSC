@@ -97,6 +97,9 @@ if (WIVRN_BUILD_TEST)
 endif()
 
 install(TARGETS wivrn-dashboard ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+install(PROGRAMS ../contrib/device-status/wivrn-device-status DESTINATION ${KDE_INSTALL_BINDIR})
+configure_file(io.github.wivrn.DeviceStatus.desktop.in io.github.wivrn.DeviceStatus.desktop)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/io.github.wivrn.DeviceStatus.desktop DESTINATION ${KDE_INSTALL_APPDIR})
 
 install(FILES io.github.wivrn.wivrn.metainfo.xml
 	DESTINATION share/metainfo

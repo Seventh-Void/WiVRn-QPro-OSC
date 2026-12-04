@@ -1,0 +1,778 @@
+#!/usr/bin/env python3
+"""Compact WiVRn device monitor for the desktop."""
+import ctypes as c
+from functools import cache
+from html import escape
+import json
+from math import cos, tau
+import os
+import re
+from selectors import DefaultSelector, EVENT_READ
+import struct
+import sys
+import subprocess
+from time import monotonic
+from pathlib import Path
+from threading import Event, Thread
+
+from PyQt6.QtCore import QBuffer, QEvent, QIODevice, QLockFile, QObject, QRectF, QSettings, QStandardPaths, Qt, QTimer, pyqtSignal
+from PyQt6.QtDBus import QDBusConnection, QDBusMessage, QDBusVariant
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+from PyQt6.QtWidgets import QApplication, QLabel, QHBoxLayout, QMenu, QMessageBox, QScrollArea, QToolButton, QVBoxLayout, QWidget
+
+
+SERVICE = "io.github.wivrn.Server"
+MANIFEST = Path("/usr/share/openxr/1/openxr_wivrn.json")
+SERIAL_PROPERTY = 1
+TRACKING_ORIGIN_PROPERTY = 2
+STEAMVR = Path.home() / ".local/share/Steam/steamapps/common/SteamVR"
+LIGHTHOUSE_CONSOLE = STEAMVR / "tools/lighthouse/bin/linux64/lighthouse_console"
+ICON_PATHS = {
+    "HMD": "drivers/oculus/resources/icons/quest_headset",
+    "L": "drivers/indexcontroller/resources/icons/left_controller_status",
+    "R": "drivers/indexcontroller/resources/icons/right_controller_status",
+    "CTL": "resources/icons/controller_status",
+    "tracker": "drivers/htc/resources/icons/tracker_status",
+    "station": "drivers/lighthouse/resources/icons/base2_status",
+}
+DATABASE = Path.home() / ".local/share/Steam/config/lighthouse/lighthousedb.json"
+
+
+class Runtime:
+    def __init__(self):
+        path = json.loads(MANIFEST.read_text())["runtime"]["MND_libmonado_path"]
+        self.lib = c.CDLL(str(MANIFEST.parent / path))
+        root, uint, string, boolean = c.c_void_p, c.c_uint32, c.c_char_p, c.c_bool
+        self.lib.mnd_root_create.argtypes = [c.POINTER(root)]
+        self.lib.mnd_root_destroy.argtypes = [c.POINTER(root)]
+        self.lib.mnd_root_destroy.restype = None
+        self.lib.mnd_root_get_device_count.argtypes = [root, c.POINTER(uint)]
+        self.lib.mnd_root_get_device_info.argtypes = [root, uint, c.POINTER(uint), c.POINTER(string)]
+        self.lib.mnd_root_get_device_from_role.argtypes = [root, string, c.POINTER(c.c_int32)]
+        self.lib.mnd_root_get_device_info_u32.argtypes = [root, uint, c.c_int, c.POINTER(uint)]
+        self.lib.mnd_root_get_tracking_origin_name.argtypes = [root, uint, c.POINTER(string)]
+        self.lib.mnd_root_get_device_info_string.argtypes = [root, uint, c.c_int, c.POINTER(string)]
+        self.tracking = getattr(self.lib, "mnd_root_get_device_tracking_state", None)
+        if self.tracking:
+            self.tracking.argtypes = [root, uint, c.POINTER(boolean), c.POINTER(boolean)]
+        self.pose = getattr(self.lib, "mnd_root_get_device_pose", None)
+        if self.pose:
+            self.pose.argtypes = [root, uint, c.POINTER(c.c_float * 7), c.POINTER(boolean)]
+        self.root = root()
+        self.power_targets = set()
+
+    def close(self):
+        if self.root:
+            self.lib.mnd_root_destroy(c.byref(self.root))
+
+    def devices(self):
+        if not self.root and self.lib.mnd_root_create(c.byref(self.root)):
+            raise RuntimeError("Tracking runtime unavailable")
+        count = c.c_uint32()
+        if self.lib.mnd_root_get_device_count(self.root, c.byref(count)):
+            raise RuntimeError("Tracking connection lost")
+
+        roles = {}
+        for role, kind in ((b"head", "Headset"), (b"left", "Left controller"), (b"right", "Right controller")):
+            index = c.c_int32(-1)
+            if self.lib.mnd_root_get_device_from_role(self.root, role, c.byref(index)) == 0 and index.value >= 0:
+                roles.setdefault(index.value, kind)
+
+        rows = []
+        self.power_targets.clear()
+        self.lighthouse_tracking = False
+        for index in range(count.value):
+            device_id, name = c.c_uint32(), c.c_char_p()
+            if self.lib.mnd_root_get_device_info(self.root, index, c.byref(device_id), c.byref(name)) or not name.value:
+                continue
+            label = name.value.decode(errors="replace")
+            lower = label.lower()
+            kind = roles.get(index)
+            if kind is None:
+                if lower.startswith("wivrn "):
+                    continue
+                if any(word in lower for word in ("tracker", "tundra")) and not any(
+                    word in lower for word in ("eye tracker", "face tracker", "hand tracker")
+                ):
+                    kind = "Tracker"
+                elif lower == "valve index":
+                    kind = "Secondary headset"
+                elif "knuckles" in lower or "controller" in lower or "vive wand" in lower:
+                    kind = "Controller"
+                else:
+                    continue
+
+            connected, tracked = c.c_bool(), c.c_bool()
+            if self.tracking and self.tracking(self.root, index, c.byref(connected), c.byref(tracked)) == 0:
+                status = "Tracking" if tracked.value else "Connected" if connected.value else "Offline"
+            elif kind == "Headset":
+                status = "Streaming"
+            elif self.pose and self.pose(self.root, index, c.byref((c.c_float * 7)()), c.byref(tracked)) == 0:
+                status = "Tracking" if tracked.value else "Detected"
+            else:
+                status = "Detected"
+            if status == "Tracking" and not self.lighthouse_tracking:
+                origin = c.c_uint32()
+                origin_name = c.c_char_p()
+                if not self.lib.mnd_root_get_device_info_u32(self.root, index, TRACKING_ORIGIN_PROPERTY, c.byref(origin)):
+                    if not self.lib.mnd_root_get_tracking_origin_name(self.root, origin.value, c.byref(origin_name)):
+                        self.lighthouse_tracking = b"lighthouse" in (origin_name.value or b"").lower()
+            if kind == "Secondary headset":
+                continue
+            is_index = "knuckles" in lower or "index controller" in lower
+            if kind == "Tracker" or is_index:
+                serial = c.c_char_p()
+                if self.lib.mnd_root_get_device_info_string(self.root, index, SERIAL_PROPERTY, c.byref(serial)) == 0 and serial.value:
+                    value = serial.value.decode(errors="replace")
+                    if kind == "Tracker":
+                        kind = value
+                    if status != "Offline" and re.fullmatch(r"LHR-[0-9A-F]{8}", value):
+                        self.power_targets.add(value)
+            rows.append((kind, label, status))
+        return rows
+
+
+def device_order(row):
+    kind, name, _ = row
+    ranks = {"Headset": 0, "Left controller": 1, "Right controller": 2, "Controller": 3, "Base station": 5}
+    return ranks.get(kind, 4), kind, name
+
+
+def saved_stations(lighthouse_tracking=False):
+    try:
+        universes = json.loads(DATABASE.read_text()).get("known_universes", [])
+        stations = universes[-1].get("base_stations", []) if universes else []
+        serials = tuple(dict.fromkeys(item["base_serial_number"] for item in stations))
+        status = "Lighthouse tracking active" if lighthouse_tracking else "No Lighthouse device tracking"
+        return [("Base station", f"LHB-{serial:08X}", status) for serial in serials]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def receiver_list(output):
+    attached = re.search(rb"Attached lighthouse receiver devices: [0-9]+\r?\n((?:[ \t]+[0-9A-Za-z-]+\r?\n)+)", output)
+    return list(dict.fromkeys(attached[1].split())) if attached else []
+
+
+def selected_device(output, receiver):
+    match = re.search(rb"\b(LHR-[0-9A-F]{8}): Connected to receiver " + re.escape(receiver) + rb"\r?\n", output)
+    return match[1].decode() if match else None
+
+
+def receiver_power_off(receiver, targets):
+    with subprocess.Popen(
+        [LIGHTHOUSE_CONSOLE, "/serial", receiver.decode()],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    ) as process:
+        try:
+            with DefaultSelector() as selector:
+                selector.register(process.stdout, EVENT_READ)
+                output = bytearray()
+                deadline = monotonic() + 4
+                serial = None
+                while not serial and selector.select(max(0, deadline - monotonic())):
+                    chunk = os.read(process.stdout.fileno(), 4096)
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                    serial = selected_device(output, receiver)
+                    if monotonic() >= deadline:
+                        break
+            if serial in targets:
+                process.communicate(b"poweroff\nquit\n", timeout=4)
+                return serial if process.returncode == 0 else None
+            process.communicate(b"quit\n", timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+    return None
+
+
+def power_off(targets):
+    remaining = set(targets)
+    if not remaining:
+        return remaining
+    try:
+        scan = subprocess.run(
+            [LIGHTHOUSE_CONSOLE], input=b"quit\n", stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, timeout=5,
+        )
+        for receiver in receiver_list(scan.stdout):
+            if not remaining:
+                break
+            remaining.discard(receiver_power_off(receiver, remaining))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return remaining
+
+
+def server_property(name):
+    message = QDBusMessage.createMethodCall(
+        SERVICE, "/io/github/wivrn/Server", "org.freedesktop.DBus.Properties", "Get"
+    )
+    message.setArguments([SERVICE, name])
+    reply = QDBusConnection.sessionBus().call(message, timeout=450)
+    if reply.type() == QDBusMessage.MessageType.ErrorMessage:
+        return None
+    value = reply.arguments()[0]
+    return value.variant() if isinstance(value, QDBusVariant) else value
+
+
+def session_state():
+    connected = server_property("HeadsetConnected")
+    if connected is None:
+        return "Server offline"
+    return "Headset connected" if connected else "Waiting for headset"
+
+
+class Monitor(QObject):
+    updated = pyqtSignal(str, object, object)
+
+    def __init__(self):
+        super().__init__()
+        self.stop = Event()
+
+    def poll(self):
+        runtime = None
+        previous = None
+        try:
+            while not self.stop.is_set():
+                state = session_state()
+                rows = []
+                try:
+                    if state == "Headset connected":
+                        runtime = runtime or Runtime()
+                        rows = runtime.devices()
+                        headset = server_property("SystemName")
+                        if headset:
+                            rows = [(kind, headset if kind == "Headset" else name, status)
+                                    for kind, name, status in rows]
+                    elif runtime:
+                        runtime.close()
+                except (OSError, ValueError, KeyError, AttributeError, RuntimeError):
+                    if runtime:
+                        runtime.close()
+                    state = "Device data unavailable"
+                targets = frozenset(runtime.power_targets) if rows and runtime else frozenset()
+                lighthouse_tracking = bool(rows and runtime and runtime.lighthouse_tracking)
+                snapshot = state, rows + saved_stations(lighthouse_tracking), targets
+                if snapshot != previous:
+                    self.updated.emit(*snapshot)
+                    previous = snapshot
+                self.stop.wait(1.5)
+        finally:
+            if runtime:
+                runtime.close()
+
+
+@cache
+def device_icon(kind, code, ready, index_controller=False):
+    if kind == "Base station":
+        key = "station"
+    elif code.startswith("T"):
+        key = "tracker"
+    elif code in ("L", "R") and not index_controller:
+        key = "CTL"
+    else:
+        key = code
+    state = "ready" if ready else "off"
+    for suffix in ("_2x", ""):
+        asset = QPixmap(str(STEAMVR / f"{ICON_PATHS[key]}_{state}{suffix}.png"))
+        if not asset.isNull():
+            return asset.scaled(45, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+
+    image = QPixmap(34, 26)
+    image.fill(Qt.GlobalColor.transparent)
+    with QPainter(image) as painter:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor("#a5cd32" if ready else "#777487")
+        painter.setPen(QPen(color.lighter(125), 1.25))
+        painter.setBrush(color)
+        outline = QPainterPath()
+
+        if kind == "Headset":
+            # Quest Pro's thin curved visor and front camera array.
+            outline.moveTo(3, 9)
+            outline.cubicTo(5, 4, 26, 4, 29, 9)
+            outline.cubicTo(31, 14, 29, 19, 24, 20)
+            outline.cubicTo(20, 20, 19, 17, 16, 17)
+            outline.cubicTo(13, 17, 12, 20, 8, 20)
+            outline.cubicTo(3, 19, 1, 14, 3, 9)
+            painter.drawPath(outline)
+            painter.setBrush(QColor("#242033"))
+            for x, y in ((7, 12), (16, 10), (25, 12)):
+                painter.drawEllipse(QRectF(x - 0.6, y, 1.2, 1.2))
+        elif "controller" in kind.lower():
+            # Mirror the Knuckles grip and its outside tracking arc.
+            painter.save()
+            if code == "R":
+                painter.translate(32, 0)
+                painter.scale(-1, 1)
+            outline.moveTo(21, 3)
+            outline.cubicTo(11, 0, 5, 6, 6, 12)
+            outline.cubicTo(6, 17, 10, 20, 14, 21)
+            outline.cubicTo(19, 26, 22, 23, 20, 19)
+            outline.lineTo(17, 12)
+            outline.cubicTo(22, 12, 25, 6, 21, 3)
+            outline.closeSubpath()
+            painter.drawPath(outline)
+            gap = QPainterPath()
+            gap.moveTo(13, 6)
+            gap.cubicTo(8, 8, 8, 15, 14, 17)
+            gap.lineTo(12, 12)
+            gap.cubicTo(10, 10, 10, 8, 13, 6)
+            painter.fillPath(gap, QColor("#161626"))
+            painter.drawEllipse(QRectF(16, 5, 3, 3))
+            painter.drawLine(14, 12, 18, 19)
+            painter.restore()
+        elif kind == "Base station":
+            # Base Station 2.0 has a curved, dark optical front.
+            outline.moveTo(8, 5)
+            outline.cubicTo(11, 2, 23, 3, 25, 6)
+            outline.lineTo(25, 19)
+            outline.cubicTo(22, 23, 10, 23, 7, 20)
+            outline.lineTo(7, 7)
+            outline.closeSubpath()
+            painter.drawPath(outline)
+            painter.setBrush(QColor("#242033"))
+            painter.drawRoundedRect(QRectF(10, 7, 12, 12), 2.5, 2.5)
+            painter.drawPoint(16, 10)
+        else:
+            # Three-lobed Vive Tracker housing.
+            outline.moveTo(12, 5)
+            outline.cubicTo(14, 2, 19, 2, 21, 6)
+            outline.cubicTo(21, 8, 24, 9, 25, 11)
+            outline.cubicTo(28, 16, 24, 20, 20, 19)
+            outline.cubicTo(17, 23, 12, 22, 10, 18)
+            outline.cubicTo(5, 18, 4, 13, 8, 10)
+            outline.cubicTo(10, 8, 11, 8, 12, 5)
+            outline.closeSubpath()
+            painter.drawPath(outline)
+            painter.drawEllipse(QRectF(13, 10, 7, 7))
+
+    return image.scaled(45, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+
+
+def icon_args(kind, name, number=""):
+    code = {"Headset": "HMD", "Left controller": "L", "Right controller": "R",
+            "Controller": "CTL", "Base station": f"B{number}"}.get(kind, f"T{number}")
+    return code, "knuckles" in name.lower() or "index controller" in name.lower()
+
+
+def tracking_pulse(green, grey, strength):
+    image = QPixmap(45, 38)
+    image.fill(Qt.GlobalColor.transparent)
+    with QPainter(image) as painter:
+        painter.drawPixmap((image.width() - grey.width()) // 2, (image.height() - grey.height()) // 2, grey)
+        painter.setOpacity(strength)
+        painter.drawPixmap((image.width() - green.width()) // 2, (image.height() - green.height()) // 2, green)
+    return image
+
+
+FRAME_EXPORT = Path("/dev/shm/wivrn-frametime")
+FRAME_HEADER = struct.Struct("=QII64s")
+FRAME_SAMPLE = struct.Struct("=II")
+FRAME_RING = 256
+FRAME_BYTES = FRAME_HEADER.size + FRAME_RING * FRAME_SAMPLE.size
+
+
+class FrameTimeGraph(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(44)
+        self.samples = ()
+        self.period = 0
+        self.setAccessibleName("Application frame-time history")
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            area = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            painter.fillRect(area, QColor("#201e30"))
+            if self.samples:
+                # A spike can clip at the top without rescaling the entire graph.
+                scale = 2 * self.period if self.period else 33_333
+                step = area.width() / 119
+                x = area.right() - step * (len(self.samples) - 1)
+                trace = QPainterPath()
+                trace.moveTo(x, area.bottom())
+                for sample in self.samples:
+                    trace.lineTo(x, area.bottom() - min(sample, scale) * area.height() / scale)
+                    x += step
+                trace.lineTo(area.right(), area.bottom())
+                trace.closeSubpath()
+                painter.fillPath(trace, QColor("#9384d6"))
+                if self.period:
+                    y = area.bottom() - self.period * area.height() / scale
+                    painter.setPen(QPen(QColor("#e6c58c"), 1, Qt.PenStyle.DashLine))
+                    painter.drawLine(int(area.left()), int(y), int(area.right()), int(y))
+            painter.setPen(QColor("#524960"))
+            painter.drawRoundedRect(area, 3, 3)
+
+
+class FrameTimePanel(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(70)
+        self.label = QLabel("Waiting for application frame times…")
+        self.label.setTextFormat(Qt.TextFormat.PlainText)
+        self.label.setObjectName("session")
+        self.graph = FrameTimeGraph()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 2, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(self.graph)
+        layout.addWidget(self.label)
+        self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.timer.setInterval(33)
+        self.timer.timeout.connect(self.refresh)
+        self.last_frame = None
+        self.last_update = 0
+        self.label_updated = 0
+
+    def showEvent(self, event):
+        self.last_frame = None
+        self.last_update = 0
+        self.label_updated = 0
+        self.refresh()
+        self.timer.start()
+
+    def hideEvent(self, event):
+        self.timer.stop()
+
+    def refresh(self):
+        try:
+            with FRAME_EXPORT.open("rb") as feed:
+                data = feed.read(FRAME_BYTES)
+        except OSError:
+            data = b""
+
+        samples, period = (), 0
+        text = "Waiting for application frame times…"
+        if len(data) == FRAME_BYTES:
+            count, period, _, raw_name = FRAME_HEADER.unpack_from(data)
+            name = raw_name.split(b"\0", 1)[0].decode(errors="replace")
+            frame = name, count
+            now = monotonic()
+            if self.last_frame is not None and frame != self.last_frame:
+                if name != self.last_frame[0] or count < self.last_frame[1]:
+                    self.first_frame = count
+                self.last_update = now
+            elif self.last_frame is None:
+                self.first_frame = count
+            self.last_frame = frame
+            if name and count > self.first_frame and now - self.last_update < 2:
+                samples = tuple(
+                    max(FRAME_SAMPLE.unpack_from(data, FRAME_HEADER.size + index % FRAME_RING * FRAME_SAMPLE.size))
+                    for index in range(max(self.first_frame, count - 120), count)
+                )
+                recent = samples[-15:]
+                text = f"{sum(recent) / len(recent) / 1000:.1f} ms"
+                if period:
+                    text += f" / {period / 1000:.1f} ms budget ({1_000_000 / period:.0f} Hz)"
+                self.label.setToolTip(f"{name} · recent average of the slower of CPU and GPU. Graph caps at twice the budget.")
+
+        if (samples, period) != (self.graph.samples, self.graph.period):
+            self.graph.samples, self.graph.period = samples, period
+            self.graph.update()
+        now = monotonic()
+        if text != self.label.text() and (not samples or now - self.label_updated >= 0.25):
+            self.label.setText(text)
+            self.label_updated = now if samples else 0
+        if not samples:
+            self.label.setToolTip("")
+
+
+class DeviceWindow(QWidget):
+    shutdown_finished = pyqtSignal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.power_targets = frozenset()
+        self.device_rows = []
+        self.closing = False
+        self.breathing_icons = []
+        self.breathing_timer = QTimer(self)
+        self.breathing_timer.setInterval(40)
+        self.breathing_timer.timeout.connect(self.animate_tracking)
+        self.settings = QSettings("WiVRn", "Device Status")
+        self.shutdown_finished.connect(self.finish_shutdown)
+        self.setWindowTitle("WiVRn Device Status")
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        self.setStyleSheet("""
+            QWidget { background: #161626; color: #f3efff; font-size: 12px; }
+            QLabel { background: transparent; }
+            QLabel#title { font-size: 14px; font-weight: 650; }
+            QToolButton { border: 0; border-radius: 4px; padding: 2px 6px; }
+            QToolButton:hover, QToolButton:focus { background: #39334e; }
+            QToolButton#closeButton { font-size: 16px; }
+            QToolButton#menuButton { font-size: 14px; }
+            QToolButton#menuButton::menu-indicator { image: none; width: 0; }
+            QLabel#session, QLabel#deviceCode { color: #bab4d0; }
+            QScrollArea { border: 0; }
+            QScrollBar:horizontal { background: #161626; height: 6px; }
+            QScrollBar::handle:horizontal { background: #685a87; border-radius: 3px; min-width: 18px; }
+            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+        """)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(11, 8, 11, 6)
+        heading = QHBoxLayout()
+        title = QLabel("WiVRn")
+        title.setObjectName("title")
+        menu_button = QToolButton()
+        menu_button.setObjectName("menuButton")
+        menu_button.setText("☰")
+        menu_button.setAccessibleName("WiVRn menu")
+        menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(menu_button)
+        menu.addAction("Open WiVRn dashboard", self.open_dashboard)
+        menu.addAction("Copy device status", self.copy_device_status)
+        frame_time_action = menu.addAction("Show frame time")
+        frame_time_action.setCheckable(True)
+        frame_time_action.setChecked(self.settings.value("showFrameTime", False, type=bool))
+        menu.addSeparator()
+        menu.addAction("Power off devices and close", self.close)
+        menu_button.setMenu(menu)
+        heading.addWidget(menu_button)
+        logo = QLabel()
+        logo.setPixmap(wivrn_logo().pixmap(18, 18))
+        heading.addWidget(logo)
+        heading.addWidget(title)
+        heading.addStretch()
+        self.session = QLabel("Checking WiVRn…")
+        self.session.setObjectName("session")
+        heading.addWidget(self.session)
+        close_button = QToolButton()
+        close_button.setObjectName("closeButton")
+        close_button.setText("×")
+        close_button.setToolTip("Power off devices and close")
+        close_button.setAccessibleName("Power off devices and close")
+        close_button.clicked.connect(self.close)
+        heading.addWidget(close_button)
+        layout.addLayout(heading)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        self.strip = QHBoxLayout(content)
+        self.strip.setContentsMargins(0, 0, 0, 0)
+        self.strip.setSpacing(3)
+        self.strip.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
+        self.frame_times = FrameTimePanel()
+        layout.addWidget(self.frame_times)
+        frame_time_action.toggled.connect(self.show_frame_time)
+        self.show_frame_time(frame_time_action.isChecked())
+
+    def show_frame_time(self, visible):
+        self.frame_times.setVisible(visible)
+        self.setFixedSize(485, 182 if visible else 106)
+        self.settings.setValue("showFrameTime", visible)
+
+    def animate_tracking(self):
+        if not self.isVisible() or self.isMinimized():
+            return
+        strength = 0.55 + 0.40 * cos(tau * monotonic() / 1.6)
+        for icon, green, grey in self.breathing_icons:
+            icon.setPixmap(tracking_pulse(green, grey, strength))
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and (self.isMaximized() or self.isFullScreen()):
+            self.showNormal()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and event.position().y() < 35:
+            handle = self.windowHandle()
+            if handle and handle.startSystemMove():
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def open_dashboard(self):
+        subprocess.Popen(["wivrn-dashboard"], start_new_session=True)
+
+    def copy_device_status(self):
+        QApplication.clipboard().setText("\n".join(f"{name}: {status}" for _, name, status in self.device_rows))
+
+    def closeEvent(self, event):
+        if not self.power_targets:
+            event.accept()
+            return
+        event.ignore()
+        if self.closing:
+            return
+        self.closing = True
+        self.session.setText("Powering off devices…")
+        targets = self.power_targets
+        Thread(target=lambda: self.shutdown_finished.emit(power_off(targets)), daemon=True).start()
+
+    def finish_shutdown(self, remaining):
+        if remaining:
+            QMessageBox.warning(self, "WiVRn device power", "Could not send a power-off command to:\n" + "\n".join(sorted(remaining)))
+        self.power_targets = frozenset()
+        self.close()
+
+    def render(self, state, devices, targets=frozenset()):
+        self.device_rows = sorted(devices, key=device_order)
+        if not self.closing:
+            self.power_targets = targets
+            self.session.setText(state)
+        self.breathing_icons.clear()
+        while self.strip.count():
+            self.strip.takeAt(0).widget().deleteLater()
+        if not devices:
+            self.strip.addWidget(QLabel("No devices available"))
+
+        trackers = stations = 0
+        for kind, name, status in self.device_rows:
+            if kind == "Base station":
+                stations += 1
+            elif icon_args(kind, name)[0] == "T":
+                trackers += 1
+            code, is_index = icon_args(kind, name, stations if kind == "Base station" else trackers)
+            badge = QWidget()
+            is_headset = kind == "Headset"
+            badge.setFixedWidth(max(47, min(175, self.fontMetrics().horizontalAdvance(name) + 12)) if is_headset else 47)
+            details = f"<b>{escape(name)}</b><br>{escape(kind)}<br>{escape(status)}"
+            if kind == "Base station":
+                details += "<br>Shared tracking indicator · individual station status unavailable"
+            badge.setToolTip(details)
+            badge.setAccessibleName(f"{name}, {status}")
+            layout = QVBoxLayout(badge)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(0)
+            layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+            icon = QLabel()
+            icon.setFixedHeight(38)
+            ready = status in ("Tracking", "Streaming", "Lighthouse tracking active")
+            if kind not in ("Headset", "Base station") and status in ("Connected", "Detected"):
+                green = device_icon(kind, code, True, is_index)
+                grey = device_icon(kind, code, False, is_index)
+                self.breathing_icons.append((icon, green, grey))
+                icon.setPixmap(tracking_pulse(green, grey, 0.55))
+            else:
+                icon.setPixmap(device_icon(kind, code, ready, is_index))
+            icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(icon)
+            if is_headset:
+                label = QLabel(self.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, badge.width() - 6))
+                label.setTextFormat(Qt.TextFormat.PlainText)
+                label.setObjectName("deviceCode")
+                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                layout.addWidget(label)
+            self.strip.addWidget(badge)
+        if self.breathing_icons:
+            if not self.breathing_timer.isActive():
+                self.breathing_timer.start()
+        else:
+            self.breathing_timer.stop()
+
+
+def wivrn_logo():
+    return QIcon.fromTheme(
+        "io.github.wivrn.wivrn",
+        QIcon("/usr/share/icons/hicolor/scalable/apps/io.github.wivrn.wivrn.svg"),
+    )
+
+
+def wayvr_strip_image(devices):
+    image = QPixmap(360, 36)
+    image.fill(Qt.GlobalColor.transparent)
+    devices = sorted(devices, key=device_order)
+    if not devices:
+        return image
+    step = min(43, image.width() / len(devices))
+    with QPainter(image) as painter:
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        x = (image.width() - len(devices) * step) / 2
+        for kind, name, status in devices:
+            code, is_index = icon_args(kind, name)
+            green = device_icon(kind, code, True, is_index)
+            grey = device_icon(kind, code, False, is_index)
+            if status in ("Tracking", "Streaming", "Lighthouse tracking active"):
+                icon = green
+            elif status in ("Connected", "Detected"):
+                icon = tracking_pulse(green, grey, 0.55)
+            else:
+                icon = grey
+            size = min(step - 2, icon.width())
+            height = size * icon.height() / icon.width()
+            target = QRectF(x + (step - size) / 2, (image.height() - height) / 2, size, height)
+            painter.drawPixmap(target, icon, QRectF(icon.rect()))
+            x += step
+    return image
+
+
+def stream_wayvr_strip(app):
+    monitor = Monitor()
+    previous = None
+
+    def publish(state, devices, targets):
+        nonlocal previous
+        if devices == previous:
+            return
+        previous = devices
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        wayvr_strip_image(devices).save(buffer, "PNG")
+        payload = bytes(buffer.data())
+        try:
+            sys.stdout.buffer.write(struct.pack("<I", len(payload)) + payload)
+            sys.stdout.buffer.flush()
+        except BrokenPipeError:
+            app.quit()
+
+    monitor.updated.connect(publish)
+    # WayVR can be killed without stopping us: quit once we are re-parented.
+    parent = os.getppid()
+    orphan_timer = QTimer()
+    orphan_timer.timeout.connect(lambda: os.getppid() != parent and app.quit())
+    orphan_timer.start(2000)
+    app.aboutToQuit.connect(monitor.stop.set)
+    Thread(target=monitor.poll, daemon=True).start()
+    return app.exec()
+
+
+def main():
+    if sys.argv[1:] == ["--wayvr-strip"]:
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        return stream_wayvr_strip(QApplication([]))
+    app = QApplication([])
+    app.setApplicationName("WiVRn Device Status")
+    app.setDesktopFileName("io.github.wivrn.DeviceStatus")
+    app.setWindowIcon(wivrn_logo())
+    window = DeviceWindow()
+    endpoint = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.RuntimeLocation) + "/wivrn-device-status"
+    lock = QLockFile(endpoint + ".lock")
+    lock.setStaleLockTime(0)  # held for the whole session, only a dead owner makes it stale
+    if not lock.tryLock():
+        existing = QLocalSocket()
+        existing.connectToServer(endpoint)
+        return 0 if existing.waitForConnected(500) else 1
+
+    server = QLocalServer()
+    QLocalServer.removeServer(endpoint)
+    if not server.listen(endpoint):
+        return 1
+
+    def activate_window():
+        while server.hasPendingConnections():
+            server.nextPendingConnection().deleteLater()
+        window.showNormal()
+        window.raise_()
+        window.activateWindow()
+
+    server.newConnection.connect(activate_window)
+    monitor = Monitor()
+    monitor.updated.connect(window.render)
+    app.aboutToQuit.connect(monitor.stop.set)
+    Thread(target=monitor.poll, daemon=True).start()
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Wait for each WiVRn headset session, then restore Motoc's saved room offset.
+export XR_RUNTIME_JSON=/usr/share/openxr/1/openxr_wivrn.json
+export RUST_LOG=motoc=info
+profile="${XDG_CONFIG_HOME:-$HOME/.config}/motoc/last.json"
+restored_owner=
+
+while true; do
+    if [[ $(busctl --user get-property io.github.wivrn.Server /io/github/wivrn/Server io.github.wivrn.Server HeadsetConnected 2>/dev/null) == 'b true' ]]; then
+        owner=$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus             GetNameOwner s io.github.wivrn.Server 2>/dev/null)
+        if [[ -n $owner && $restored_owner != "$owner" ]] &&
+            jq -e '.offset_type == "TrackingOrigin"' "$profile" >/dev/null 2>&1; then
+            # Motoc can exit successfully while the hotplugged Lighthouse origin is still absent.
+            output=$(timeout 8s motoc continue --profile last 2>&1)
+            if [[ $output == *"Offset successfully applied to:"* ]]; then
+                printf '%s\n' "Restored Motoc's last WiVRn calibration."
+                restored_owner=$owner
+            fi
+        fi
+    else
+        restored_owner=
+    fi
+    sleep 2
+done

@@ -1,13 +1,13 @@
 # WiVRn-QPro-OSC: builds wivrn-server and wivrn-dashboard from this fork, as drop-in replacements for the
-# AUR packages of the same version (the headset app stays the stock WiVRn 26.9 one).
+# AUR packages of the same version (the headset app stays the stock WiVRn 26.11 one).
 # Usage: makepkg -si   (from this folder)
 pkgbase=wivrn-server
 pkgname=(
 	wivrn-server
 	wivrn-dashboard
 )
-pkgver=26.9
-pkgrel=6
+pkgver=26.11
+pkgrel=3
 pkgdesc="A wireless Monado-based OpenXR runtime for standalone headsets (WiVRn-QPro-OSC fork: face tracking to VRChat and Resonite over OSC)."
 arch=(x86_64)
 url="https://github.com/Seventh-Void/WiVRn-QPro-OSC"
@@ -51,6 +51,7 @@ _depends_dashboard=(
 	"libgcc"
 	"libstdc++"
 	"polkit"
+	"python-pyqt6"
 	"qcoro"
 	"qqc2-desktop-style"
 	"qt6-base"
@@ -80,7 +81,7 @@ makedepends=(
 	"qt6-tools"
 )
 
-_tag=v26.9-qpro.6
+_tag=v26.11-qpro.1-beta
 source=("WiVRn-QPro-OSC::git+https://github.com/Seventh-Void/WiVRn-QPro-OSC.git#tag=$_tag")
 sha256sums=('SKIP')
 

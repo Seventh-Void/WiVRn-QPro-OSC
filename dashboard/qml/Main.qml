@@ -447,6 +447,12 @@ Kirigami.ApplicationWindow {
                 onTriggered: root.pageStack.push(Qt.createComponent("PupilPage.qml").createObject())
             },
             Kirigami.Action {
+                text: i18n("Device Status")
+                icon.name: "input-gaming-symbolic"
+                visible: WivrnServer.deviceStatusAvailable
+                onTriggered: WivrnServer.open_device_status()
+            },
+            Kirigami.Action {
                 text: i18n("Settings")
                 icon.name: "settings-configure-symbolic"
                 onTriggered: root.pageStack.push(Qt.createComponent("SettingsPage.qml").createObject())

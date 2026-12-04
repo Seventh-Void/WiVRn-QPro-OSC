@@ -1,13 +1,14 @@
-# WayVR 26.8.0 from the AUR package, plus:
+# WayVR 26.12.0 from the AUR package, plus:
 # - screencast-status-crash.patch: WayVR panics ("Wrong type to unwrap") when a screen
 #   share connects at once from a saved PipeWire token.
 # - fpsvr-settings-tab.patch: "FPS stats" tab in the dashboard Settings, for wayvr-stats.
+# - wivrn-device-strip.patch: WiVRn device icons in the dashboard's bottom bar.
 # Usage: makepkg -si   (from this folder)
 # Maintainer: galister <galister-dev at pm dot me>
 
 pkgname=wayvr
-pkgver=26.8.0
-pkgrel=1.4
+pkgver=26.12.0
+pkgrel=1.1
 pkgdesc="Your way to enjoy VR on Linux! Access your Wayland/X11 desktop from SteamVR/Monado (OpenVR+OpenXR support)"
 url="https://github.com/wayvr-org/wayvr"
 arch=('x86_64')
@@ -43,10 +44,13 @@ conflicts=("$pkgname")
 provides=("$pkgname")
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
         "screencast-status-crash.patch"
-        "fpsvr-settings-tab.patch")
-sha256sums=("8db6d52b8be462b132d05c119b526094bef9fbe4b8b605dec44e5979f41256ef"
+        "fpsvr-settings-tab.patch"
+        "wivrn-device-strip.patch")
+sha256sums=("934df197f9b4a4410da0db1e5a64b71502ef20625f113ac66d611c58fed9c1c9"
             "0b46c39968153e5a8b50ee42eda48abde91fe5df1aa9ba630a94b983a3c92118"
-            "4d8edc5e70b8bf2bb8f90283a63f6cf73b5383d84f43d3f66fa7d615c1e4b0f5")
+            "cce64285be98fa2f45539a809ae30949c94bfc8c0d3711f9f27b7934ed43443d"
+            "fcad54bf47e831aee9f69f67015be8c5a811aad4761af861d9f4c723f34dfddd")
+optdepends=("wivrn-dashboard: live WiVRn devices in the dashboard")
 options=(!lto)
 
 # Use debug
@@ -60,6 +64,7 @@ prepare() {
   patch -Np1 -i "$srcdir/screencast-status-crash.patch"
   # "FPS stats" tab in Settings: writes ~/.config/wayvr-stats/settings.json for wayvr-stats.
   patch -Np1 -i "$srcdir/fpsvr-settings-tab.patch"
+  patch -Np1 -i "$srcdir/wivrn-device-strip.patch"
   cd "$pkgname"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
   cd "../${pkgname}ctl"

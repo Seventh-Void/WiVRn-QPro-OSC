@@ -1,0 +1,9 @@
+[Unit]
+Description=Restore Motoc calibration when WiVRn connects
+
+[Service]
+ExecStart=%h/.local/bin/wivrn-motoc-restore
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
