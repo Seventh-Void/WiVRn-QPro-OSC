@@ -122,7 +122,7 @@ The rest of the watch colours are the theme variables at the top of `watch.xml`.
 ## Requirements
 
 - `wivrn-server` from this fork, **v26.9-qpro.3 or later** (it writes `/dev/shm/wivrn-frametime`). Stock WiVRn doesn't export frame times; the panel then only shows the hardware stats.
-- WayVR with `wayvrctl`. Optional, for the Settings tab and a screen share crash fix: the patched WayVR **26.12.0-1.3**, which also shows [WiVRn device icons](../../README.md#device-icons-in-wayvr-beta) (see the [main README](../../README.md#install) for every distribution). The stats have not been verified on WayVR 26.12 yet.
+- WayVR with `wayvrctl`. Optional, for the Settings tab and a screen share crash fix: the patched WayVR **26.12.0-1.3**, which also shows [WiVRn device icons](../../README.md#device-icons-in-wayvr) (see the [main README](../../README.md#install) for every distribution). The stats have not been verified on WayVR 26.12 yet.
 - Python 3 (standard library only) and a systemd user session (every distribution in the main README has both).
 - Optional: VRCX, for the VRChat world time.
 
@@ -175,9 +175,9 @@ The patched WayVR (`wayvr-pkg`) is optional:
 
 - WayVR 26.8.0 can crash ("Wrong type to unwrap") when a screen share connects at once from a saved PipeWire token; [`screencast-status-crash.patch`](wayvr-pkg/screencast-status-crash.patch) fixes that.
 - [`fpsvr-settings-tab.patch`](wayvr-pkg/fpsvr-settings-tab.patch) adds **Settings → FPS stats**.
-- [`wivrn-device-strip.patch`](wayvr-pkg/wivrn-device-strip.patch) (beta) adds WiVRn device icons to the dashboard's bottom bar.
-- [`dashboard-where-you-look.patch`](wayvr-pkg/dashboard-where-you-look.patch) (beta) opens the dashboard where you are looking.
-- [`device-models.patch`](wayvr-pkg/device-models.patch) (beta) draws [3D controller and tracker models](../../README.md#3d-device-models-beta).
+- [`wivrn-device-strip.patch`](wayvr-pkg/wivrn-device-strip.patch) adds WiVRn device icons to the dashboard's bottom bar.
+- [`dashboard-where-you-look.patch`](wayvr-pkg/dashboard-where-you-look.patch) opens the dashboard where you are looking.
+- [`device-models.patch`](wayvr-pkg/device-models.patch) draws [3D controller and tracker models](../../README.md#3d-device-models).
 
 The patches in this branch are for WayVR **26.12.0**; the 26.8.0 versions are in the `v26.9-qpro.6` tag.
 
