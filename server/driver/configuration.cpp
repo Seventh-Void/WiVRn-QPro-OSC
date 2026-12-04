@@ -207,6 +207,9 @@ configuration::configuration()
 		if (auto it = json.find("lh-stick-deadzone"); it != json.end())
 			lh_stick_deadzone = *it;
 
+		if (auto it = json.find("lh-hotplug-trackers"); it != json.end())
+			lh_hotplug_trackers = it->get<std::vector<std::string>>();
+
 		if (auto it = json.find("bit-depth"); it != json.end())
 			bit_depth = *it;
 

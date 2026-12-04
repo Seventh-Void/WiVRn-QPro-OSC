@@ -154,6 +154,14 @@ wivrn::wivrn_session::wivrn_session(std::unique_ptr<wivrn_connection> connection
 		if (conf.lh_max_extrapolation.has_value())
 			setenv("LH_MAX_EXTRAPOLATION_MS", std::format("{}", *conf.lh_max_extrapolation).c_str(), true);
 
+		if (not conf.lh_hotplug_trackers.empty())
+		{
+			std::string serials;
+			for (const auto & serial: conf.lh_hotplug_trackers)
+				serials += serial + ",";
+			setenv("LH_HOTPLUG_TRACKERS", serials.c_str(), true);
+		}
+
 		U_LOG_W("=====================");
 		U_LOG_W("Disregard lighthousedb / chaperone related error messages from the lighthouse driver. These are irrelevant in case of WiVRn.");
 		U_LOG_W("If getting a SIGSEGV right after this, you are likely using an unsupported SteamVR version!");

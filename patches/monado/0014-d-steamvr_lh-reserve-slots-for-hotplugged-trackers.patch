@@ -1,0 +1,259 @@
+From 6966cf705dee768a5dcfc2545a6edc318d3aa293 Mon Sep 17 00:00:00 2001
+From: Seventh-Void <25708999+Seventh-Void@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 18:13:22 +0000
+Subject: [PATCH] d/steamvr_lh: reserve slots for trackers switched on after
+ setup
+
+LH_HOTPLUG_TRACKERS is a comma separated list of serials. Each one that is not
+found during discovery gets a placeholder device, which the driver is attached
+to when the tracker appears.
+---
+ src/xrt/drivers/steamvr_lh/device.cpp         | 27 ++++++-
+ src/xrt/drivers/steamvr_lh/device.hpp         | 31 ++++++++
+ .../drivers/steamvr_lh/interfaces/context.hpp |  8 ++
+ src/xrt/drivers/steamvr_lh/steamvr_lh.cpp     | 74 +++++++++++++++++++
+ 4 files changed, 137 insertions(+), 3 deletions(-)
+
+diff --git a/src/xrt/drivers/steamvr_lh/device.cpp b/src/xrt/drivers/steamvr_lh/device.cpp
+index 08a0d6218..5b9b9c0d8 100644
+--- a/src/xrt/drivers/steamvr_lh/device.cpp
++++ b/src/xrt/drivers/steamvr_lh/device.cpp
+@@ -339,10 +339,13 @@ Device::Device(const DeviceBuilder &builder) : xrt_device({}), ctx(builder.ctx),
+ 		auto *dev = static_cast<Device *>(xdev);
+ 		auto &ctx = dev->ctx;
+ 
+-		if (debug_get_bool_option_lh_standby_on_exit()) {
+-			dev->driver->EnterStandby();
++		// A reserved tracker slot that was never switched on has no driver.
++		if (dev->driver != nullptr) {
++			if (debug_get_bool_option_lh_standby_on_exit()) {
++				dev->driver->EnterStandby();
++			}
++			dev->driver->Deactivate();
+ 		}
+-		dev->driver->Deactivate();
+ 
+ 		// The context outlives us until the last device releases it, and its frame thread keeps
+ 		// running that whole time - unregister before tearing anything down so it cannot reach us.
+@@ -402,6 +405,19 @@ ControllerDevice::set_input_class(const InputClass *input_class)
+ 	this->input_count = inputs_vec.size();
+ }
+ 
++void
++ControllerDevice::reserve_as_tracker()
++{
++	this->reserved = true;
++	this->name = XRT_DEVICE_VIVE_TRACKER;
++	this->device_type = XRT_DEVICE_TYPE_GENERIC_TRACKER;
++	this->supported.hand_tracking = false;
++	std::snprintf(this->str, XRT_DEVICE_NAME_LEN, "Lighthouse tracker %s", this->serial);
++	// Clients copy the input list when they connect, so it has to exist before the tracker does.
++	set_input_class(&controller_classes.at("vive_tracker"));
++	set_haptic_handle(0);
++}
++
+ xrt_hand
+ ControllerDevice::get_xrt_hand()
+ {
+@@ -1485,6 +1501,11 @@ HmdDevice::handle_property_write(const vr::PropertyWrite_t &prop)
+ vr::ETrackedPropertyError
+ ControllerDevice::handle_property_write(const vr::PropertyWrite_t &prop)
+ {
++	// A reserved slot already is a tracker: keep the type and inputs that clients were given.
++	if (reserved && (prop.prop == vr::Prop_InputProfilePath_String || prop.prop == vr::Prop_ControllerRoleHint_Int32)) {
++		return vr::TrackedProp_Success;
++	}
++
+ 	switch (prop.prop) {
+ 	case vr::Prop_InputProfilePath_String: {
+ 		std::string_view profile =
+diff --git a/src/xrt/drivers/steamvr_lh/device.hpp b/src/xrt/drivers/steamvr_lh/device.hpp
+index f0d9ab65c..92b08854f 100644
+--- a/src/xrt/drivers/steamvr_lh/device.hpp
++++ b/src/xrt/drivers/steamvr_lh/device.hpp
+@@ -130,6 +130,18 @@ protected:
+ 	virtual vr::ETrackedPropertyError
+ 	handle_property_write(const vr::PropertyWrite_t &prop);
+ 
++	bool
++	has_driver() const
++	{
++		return driver != nullptr;
++	}
++
++	void
++	set_driver(vr::ITrackedDeviceServerDriver *p_driver)
++	{
++		driver = p_driver;
++	}
++
+ private:
+ 	vr::ITrackedDeviceServerDriver *driver;
+ 
+@@ -250,6 +262,24 @@ public:
+ 	                  struct xrt_hand_joint_set *out_value,
+ 	                  int64_t *out_timestamp_ns);
+ 
++	//! Make this a placeholder for a tracker that is not switched on yet.
++	void
++	reserve_as_tracker();
++
++	//! True until the driver reports the tracker a placeholder stands for.
++	bool
++	is_waiting() const
++	{
++		return reserved && !has_driver();
++	}
++
++	//! Call with `devices_mut` held.
++	void
++	attach(vr::ITrackedDeviceServerDriver *p_driver)
++	{
++		set_driver(p_driver);
++	}
++
+ 	xrt_hand
+ 	get_xrt_hand();
+ 
+@@ -270,6 +300,7 @@ protected:
+ 	generate_palm_pose_offset(std::span<const vr::VRBoneTransform_t> bones, xrt_hand hand);
+ 
+ private:
++	bool reserved{false};
+ 	vr::VRInputComponentHandle_t haptic_handle{0};
+ 	size_t latest_haptic_event{0};
+ 	std::unique_ptr<xrt_output> output{nullptr};
+diff --git a/src/xrt/drivers/steamvr_lh/interfaces/context.hpp b/src/xrt/drivers/steamvr_lh/interfaces/context.hpp
+index a069426da..dbddef368 100644
+--- a/src/xrt/drivers/steamvr_lh/interfaces/context.hpp
++++ b/src/xrt/drivers/steamvr_lh/interfaces/context.hpp
+@@ -101,6 +101,10 @@ private:
+ 
+ 	bool
+ 	setup_controller(const char *serial, vr::ITrackedDeviceServerDriver *driver);
++
++	//! Connect a tracker switched on after setup to the slot reserved for its serial.
++	bool
++	attach_reserved(const char *serial, vr::ITrackedDeviceServerDriver *driver);
+ 	std::vector<vr::IServerTrackedDeviceProvider *> providers;
+ 
+ public:
+@@ -120,6 +124,10 @@ public:
+ 	void
+ 	extend_discover();
+ 
++	//! Reserve a slot for each serial in `LH_HOTPLUG_TRACKERS` that was not found. Call with `devices_mut` held.
++	void
++	reserve_trackers();
++
+ private:
+ 	std::condition_variable discover_cv;
+ 	std::chrono::steady_clock::time_point discover_end_time;
+diff --git a/src/xrt/drivers/steamvr_lh/steamvr_lh.cpp b/src/xrt/drivers/steamvr_lh/steamvr_lh.cpp
+index 54ab0990c..862f17614 100644
+--- a/src/xrt/drivers/steamvr_lh/steamvr_lh.cpp
++++ b/src/xrt/drivers/steamvr_lh/steamvr_lh.cpp
+@@ -83,6 +83,7 @@ DEBUG_GET_ONCE_LOG_OPTION(lh_log, "LIGHTHOUSE_LOG", U_LOGGING_INFO)
+ DEBUG_GET_ONCE_BOOL_OPTION(lh_load_slimevr, "LH_LOAD_SLIMEVR", false)
+ DEBUG_GET_ONCE_NUM_OPTION(lh_discover_wait_ms, "LH_DISCOVER_WAIT_MS", 3000)
+ DEBUG_GET_ONCE_FLOAT_OPTION(lh_stick_deadzone, "LH_STICK_DEADZONE", 0)
++DEBUG_GET_ONCE_OPTION(lh_hotplug_trackers, "LH_HOTPLUG_TRACKERS", NULL)
+ 
+ static constexpr size_t MAX_CONTROLLERS = 16;
+ 
+@@ -410,12 +411,84 @@ Context::extend_discover()
+ 
+ 
+ 
++void
++Context::reserve_trackers()
++{
++	const char *list = debug_get_option_lh_hotplug_trackers();
++	std::string_view rest = list != nullptr ? list : "";
++
++	while (!rest.empty()) {
++		const size_t comma = rest.find(',');
++		const std::string serial{rest.substr(0, comma)};
++		rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
++
++		size_t slot = MAX_CONTROLLERS;
++		bool known = serial.empty();
++		for (size_t i = 0; i < MAX_CONTROLLERS; ++i) {
++			if (controller[i] == nullptr) {
++				slot = std::min(slot, i);
++			} else if (serial == controller[i]->serial) {
++				known = true;
++			}
++		}
++		if (known || slot == MAX_CONTROLLERS) {
++			continue;
++		}
++
++		controller[slot] = new ControllerDevice(
++		    slot + 1, DeviceBuilder{this->shared_from_this(), nullptr, serial.c_str(), STEAM_INSTALL_DIR});
++		controller[slot]->reserve_as_tracker();
++		CTX_INFO("Reserved a slot for tracker %s", serial.c_str());
++	}
++}
++
++bool
++Context::attach_reserved(const char *serial, vr::ITrackedDeviceServerDriver *driver)
++{
++	size_t slot = 0;
++
++	{
++		std::lock_guard lk(this->devices_mut);
++
++		for (; slot < MAX_CONTROLLERS; ++slot) {
++			if (controller[slot] != nullptr && controller[slot]->is_waiting() &&
++			    std::string_view{serial} == controller[slot]->serial) {
++				break;
++			}
++		}
++		if (slot == MAX_CONTROLLERS) {
++			return false;
++		}
++		controller[slot]->attach(driver);
++	}
++
++	// As in `setup_controller`, never call into the driver with `devices_mut` held.
++	vr::EVRInitError err = driver->Activate(slot + 1);
++	if (err != vr::VRInitError_None) {
++		CTX_ERR("Activating tracker %s failed: error %u", serial, err);
++		return false;
++	}
++
++	CTX_INFO("Tracker %s connected to its reserved slot", serial);
++	return true;
++}
++
+ // NOLINTBEGIN(bugprone-easily-swappable-parameters)
+ bool
+ Context::TrackedDeviceAdded(const char *pchDeviceSerialNumber,
+                             vr::ETrackedDeviceClass eDeviceClass,
+                             vr::ITrackedDeviceServerDriver *pDriver)
+ {
++	bool in_setup_now;
++	{
++		std::lock_guard lk(this->devices_mut);
++		in_setup_now = this->in_setup;
++	}
++	if (!in_setup_now && eDeviceClass != vr::TrackedDeviceClass_HMD &&
++	    attach_reserved(pchDeviceSerialNumber, pDriver)) {
++		return true;
++	}
++
+ 	{
+ 		std::lock_guard lk(this->devices_mut);
+ 
+@@ -1079,6 +1152,7 @@ steamvr_lh_create_devices(struct xrt_prober *xp, struct xrt_system_devices *xsys
+ 
+ 	std::lock_guard lk(ctx->devices_mut);
+ 	ctx->in_setup = false;
++	ctx->reserve_trackers();
+ 
+ 	// Include the HMD
+ 	if (ctx->hmd) {
+-- 
+2.56.1
+

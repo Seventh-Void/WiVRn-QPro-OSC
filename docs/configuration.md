@@ -173,6 +173,13 @@ Only available when built with `WIVRN_FEATURE_STEAMVR_LIGHTHOUSE`
 
 Applies a deadzone to joysticks on SteamVR controllers (e.g. Index).
 
+## `lh-hotplug-trackers`
+Default value: `[]`
+
+Only available when built with `WIVRN_FEATURE_STEAMVR_LIGHTHOUSE`. Experimental.
+
+Serial numbers of Lighthouse trackers that may be switched on after the server has started, such as `["LHR-12345678"]`. A slot is reserved for each one that is not on at startup. Other devices still have to be on when the server starts.
+
 ## `port`
 Default value: `9757`
 
