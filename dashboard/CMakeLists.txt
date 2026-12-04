@@ -73,6 +73,7 @@ configure_file(io.github.wivrn.wivrn.desktop.in io.github.wivrn.wivrn.desktop)
 target_link_libraries(wivrn-dashboard
     PRIVATE
     Qt6::DBus
+    Qt6::Network
     Qt6::Quick
     Qt6::Qml
     Qt6::Gui

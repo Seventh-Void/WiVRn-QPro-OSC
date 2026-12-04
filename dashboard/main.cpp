@@ -6,8 +6,12 @@
 #include <QApplication>
 #include <QCoroQml>
 #include <QCoroQmlTask>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QLockFile>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QtQml>
 
@@ -20,6 +24,20 @@ int main(int argc, char * argv[])
 	QApplication app(argc, argv);
 	KLocalizedString::setApplicationDomain("wivrn-dashboard");
 	app.setOrganizationName(QStringLiteral("wivrn"));
+
+	// Only one dashboard (and tray icon): starting it again shows the running one.
+	const QString endpoint = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/wivrn-dashboard";
+	QLockFile lock(endpoint + ".lock");
+	lock.setStaleLockTime(0); // held for the whole run, only a dead owner makes it stale
+	if (not lock.tryLock() and lock.error() == QLockFile::LockFailedError)
+	{
+		QLocalSocket running;
+		running.connectToServer(endpoint);
+		return running.waitForConnected(1000) ? 0 : 1;
+	}
+	QLocalServer activation;
+	QLocalServer::removeServer(endpoint);
+	activation.listen(endpoint);
 
 	KAboutData aboutData(
 	        QStringLiteral("wivrn-dashboard"),
@@ -66,6 +84,17 @@ int main(int argc, char * argv[])
 	{
 		return -1;
 	}
+
+	QObject::connect(&activation, &QLocalServer::newConnection, &app, [&]() {
+		while (activation.hasPendingConnections())
+			activation.nextPendingConnection()->deleteLater();
+		if (auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()))
+		{
+			window->show();
+			window->raise();
+			window->requestActivate();
+		}
+	});
 
 	return app.exec();
 }

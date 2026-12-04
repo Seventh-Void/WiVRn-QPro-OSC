@@ -73,6 +73,7 @@ struct pipewire_device : public audio_device
 	std::atomic<uint32_t> mic_packets{0};
 	uint32_t mic_packets_seen = 0;
 	bool mic_silent = false;
+	bool mic_wanted = false;
 	std::jthread thread;
 
 	static void speaker_process(void * self_v);
@@ -284,7 +285,11 @@ void pipewire_device::mic_watchdog(void * self_v, uint64_t)
 {
 	auto self = (pipewire_device *)self_v;
 	uint32_t packets = self->mic_packets;
-	bool silent = self->mic_state == PW_STREAM_STATE_STREAMING and packets == self->mic_packets_seen;
+	// never ask a sleeping headset to record
+	bool wanted = self->mic_state == PW_STREAM_STATE_STREAMING and self->session.is_headset_visible();
+	// only judge a whole period: audio needs a moment to start
+	bool silent = wanted and self->mic_wanted and packets == self->mic_packets_seen;
+	self->mic_wanted = wanted;
 	self->mic_packets_seen = packets;
 
 	if (silent)
@@ -300,7 +305,7 @@ void pipewire_device::mic_watchdog(void * self_v, uint64_t)
 			U_LOG_W("failed to update microphone state: %s", e.what());
 		}
 	}
-	else if (self->mic_silent and self->mic_state == PW_STREAM_STATE_STREAMING)
+	else if (self->mic_silent and wanted)
 		U_LOG_I("Microphone audio is arriving again");
 	self->mic_silent = silent;
 }

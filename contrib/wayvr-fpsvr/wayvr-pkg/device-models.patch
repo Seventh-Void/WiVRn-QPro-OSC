@@ -746,29 +746,40 @@
          app.hid_provider.inner.commit();
  
          let watch = overlays.mut_by_id(watch_id).unwrap(); // want panic
-@@ -468,6 +491,9 @@
+@@ -468,7 +491,17 @@
          }
  
          lines.render(&app, &mut futures)?;
-+        if let Some(Ok(models)) = device_models.as_mut() {
-+            models.render(&app, &mut futures)?;
-+        }
++        // A failure here only costs the device models, not WayVR.
++        let models_error = match device_models.as_mut() {
++            Some(Ok(models)) => models.render(&app, &mut futures).err(),
++            _ => None,
++        };
          futures.wait()?;
++        // dropped only now: the GPU may still have been using its images
++        if let Some(e) = models_error {
++            log::warn!("Device models stopped: {e}");
++            device_models = Some(Err(()));
++        }
          // End rendering
  
-@@ -476,6 +502,11 @@
+         if let Some(monado_state) = &mut app.monado_state {
+@@ -476,6 +509,14 @@
          }
  
          // Layer composition
 +        // declared before `layers`, which borrows it
 +        let model_views = match device_models.as_mut() {
-+            Some(Ok(models)) => models.present()?,
++            Some(Ok(models)) => models.present().unwrap_or_else(|e| {
++                log::warn!("Device models not shown: {e}");
++                None
++            }),
 +            _ => None,
 +        };
          let mut layers = vec![];
          if !main_session_visible && let Some(skybox) = skybox.as_mut() {
              for (idx, layer) in skybox.present(&xr_state, &app)?.into_iter().enumerate() {
-@@ -501,6 +532,11 @@
+@@ -501,6 +542,11 @@
              }
          }
  
@@ -780,7 +791,7 @@
          for layer in lines.present(&xr_state)? {
              layers.push((0.0, layer));
          }
-@@ -515,6 +551,7 @@
+@@ -515,6 +561,7 @@
                  CompositionLayer::Quad(ref l) => l as &xr::CompositionLayerBase<xr::Vulkan>,
                  CompositionLayer::Cylinder(ref l) => l as &xr::CompositionLayerBase<xr::Vulkan>,
                  CompositionLayer::Equirect2(ref l) => l as &xr::CompositionLayerBase<xr::Vulkan>,
@@ -788,7 +799,7 @@
              })
              .collect::<Vec<_>>();
  
-@@ -603,6 +640,7 @@
+@@ -603,6 +650,7 @@
  pub(super) enum CompositionLayer<'a> {
      Quad(xr::CompositionLayerQuad<'a, xr::Vulkan>),
      Cylinder(xr::CompositionLayerCylinderKHR<'a, xr::Vulkan>),

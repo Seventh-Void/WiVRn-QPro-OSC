@@ -53,6 +53,7 @@
 #include "xrt/xrt_session.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <magic_enum.hpp>
 #include <multi/comp_multi_interface.h>
@@ -158,7 +159,12 @@ wivrn::wivrn_session::wivrn_session(std::unique_ptr<wivrn_connection> connection
 		{
 			std::string serials;
 			for (const auto & serial: conf.lh_hotplug_trackers)
-				serials += serial + ",";
+			{
+				// the driver reports serials in upper case
+				for (char c: serial)
+					serials += std::toupper(static_cast<unsigned char>(c));
+				serials += ',';
+			}
 			setenv("LH_HOTPLUG_TRACKERS", serials.c_str(), true);
 		}
 
@@ -887,6 +893,7 @@ void wivrn_session::operator()(from_headset::session_state_changed && event)
 			break;
 	}
 
+	headset_visible = visible;
 	update_client_states(visible, focused);
 }
 void wivrn_session::operator()(from_headset::user_presence_changed && event)

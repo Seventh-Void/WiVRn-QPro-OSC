@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compact WiVRn device monitor for the desktop."""
+from concurrent.futures import ThreadPoolExecutor
 import ctypes as c
 from functools import cache
 from html import escape
@@ -11,31 +12,29 @@ from selectors import DefaultSelector, EVENT_READ
 import struct
 import sys
 import subprocess
-from time import monotonic
+from time import monotonic, time
 from pathlib import Path
 from threading import Event, Thread
 
-from PyQt6.QtCore import QBuffer, QEvent, QIODevice, QLockFile, QObject, QRectF, QSettings, QStandardPaths, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPointF, QSize, QBuffer, QEvent, QIODevice, QLockFile, QObject, QRectF, QSettings, QStandardPaths, Qt, QTimer, pyqtSignal
 from PyQt6.QtDBus import QDBusConnection, QDBusMessage, QDBusVariant
-from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtGui import QPainterPathStroker, QTransform, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import QApplication, QLabel, QHBoxLayout, QMenu, QMessageBox, QScrollArea, QToolButton, QVBoxLayout, QWidget
 
 
 SERVICE = "io.github.wivrn.Server"
+# on, but not (known to be) tracking
+PULSING = ("Connected", "Detected", "Idle", "Searching")
+# A device that was on and stops reporting may only be out of reach: pulse this long before greying it.
+LOST_SECONDS = 5 * 60
+LAST_SEEN = {}  # serial -> when it last reported
+SWITCHED_OFF = {}  # serial -> when we asked it to power off
 MANIFEST = Path("/usr/share/openxr/1/openxr_wivrn.json")
 SERIAL_PROPERTY = 1
 TRACKING_ORIGIN_PROPERTY = 2
 STEAMVR = Path.home() / ".local/share/Steam/steamapps/common/SteamVR"
 LIGHTHOUSE_CONSOLE = STEAMVR / "tools/lighthouse/bin/linux64/lighthouse_console"
-ICON_PATHS = {
-    "HMD": "drivers/oculus/resources/icons/quest_headset",
-    "L": "drivers/indexcontroller/resources/icons/left_controller_status",
-    "R": "drivers/indexcontroller/resources/icons/right_controller_status",
-    "CTL": "resources/icons/controller_status",
-    "tracker": "drivers/htc/resources/icons/tracker_status",
-    "station": "drivers/lighthouse/resources/icons/base2_status",
-}
 DATABASE = Path.home() / ".local/share/Steam/config/lighthouse/lighthousedb.json"
 
 
@@ -62,12 +61,35 @@ class Runtime:
         self.battery = getattr(self.lib, "mnd_root_get_device_battery_status", None)
         if self.battery:
             self.battery.argtypes = [root, uint, c.POINTER(boolean), c.POINTER(boolean), c.POINTER(c.c_float)]
+        for call, types in (("update_client_list", []), ("get_number_clients", [c.POINTER(uint)]),
+                            ("get_client_id_at_index", [uint, c.POINTER(uint)]),
+                            ("get_client_state", [uint, c.POINTER(uint)]),
+                            ("get_client_name", [uint, c.POINTER(string)])):
+            getattr(self.lib, f"mnd_root_{call}").argtypes = [root, *types]
         self.root = root()
-        self.power_targets = set()
+        self.power_targets = {}
 
     def close(self):
         if self.root:
             self.lib.mnd_root_destroy(c.byref(self.root))
+
+    def playing(self):
+        """The name of the running game: the primary application that is not an overlay."""
+        if not self.root or self.lib.mnd_root_update_client_list(self.root):
+            return ""
+        count = c.c_uint32()
+        if self.lib.mnd_root_get_number_clients(self.root, c.byref(count)):
+            return ""
+        for index in range(count.value):
+            client, flags, name = c.c_uint32(), c.c_uint32(), c.c_char_p()
+            if (self.lib.mnd_root_get_client_id_at_index(self.root, index, c.byref(client))
+                    or self.lib.mnd_root_get_client_state(self.root, client, c.byref(flags))
+                    or self.lib.mnd_root_get_client_name(self.root, client, c.byref(name))):
+                continue
+            primary, active, overlay = 1, 2, 16
+            if flags.value & primary and flags.value & active and not flags.value & overlay:
+                return (name.value or b"").decode(errors="replace")
+        return ""
 
     def has_battery(self, index):
         present, charging, charge = c.c_bool(), c.c_bool(), c.c_float()
@@ -119,8 +141,9 @@ class Runtime:
             elif self.pose and self.pose(self.root, index, c.byref((c.c_float * 7)()), c.byref(tracked)) == 0:
                 status = "Tracking" if tracked.value else "Detected"
             else:
-                # No tracking-state or pose call in this libmonado: a battery reading means switched on.
-                status = "On" if self.has_battery(index) else "Detected"
+                # No tracking-state or pose call in this libmonado: the driver reports a battery
+                # only while the device is on.
+                status = "On" if self.has_battery(index) else "Offline"
             if status in ("Tracking", "On") and not self.lighthouse_tracking:
                 origin = c.c_uint32()
                 origin_name = c.c_char_p()
@@ -136,8 +159,11 @@ class Runtime:
                     value = serial.value.decode(errors="replace")
                     if kind == "Tracker":
                         kind = value
+                    status = remembered(value, status)
                     if status != "Offline" and re.fullmatch(r"LHR-[0-9A-F]{8}", value):
-                        self.power_targets.add(value)
+                        self.power_targets[(kind, label)] = value
+                        if status == "On":
+                            status = resting_status(value) or status
             rows.append((kind, label, status))
         return rows
 
@@ -197,8 +223,21 @@ def receiver_power_off(receiver, targets):
     return None
 
 
+def remembered(serial, status):
+    now = monotonic()
+    if status != "Offline":
+        LAST_SEEN[serial] = now
+        return status
+    seen = LAST_SEEN.get(serial)
+    # a few seconds of reports still arrive after a power off request
+    if seen is None or now - seen > LOST_SECONDS or seen <= SWITCHED_OFF.get(serial, float("-inf")) + 5:
+        return status
+    return "Searching"
+
+
 def power_off(targets):
     remaining = set(targets)
+    SWITCHED_OFF.update(dict.fromkeys(remaining, monotonic()))
     if not remaining:
         return remaining
     try:
@@ -206,7 +245,14 @@ def power_off(targets):
             [LIGHTHOUSE_CONSOLE], input=b"quit\n", stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, timeout=5,
         )
-        for receiver in receiver_list(scan.stdout):
+        receivers = receiver_list(scan.stdout)
+        if receivers:
+            # each device has its own receiver: ask them all at once
+            wanted = frozenset(remaining)
+            with ThreadPoolExecutor(len(receivers)) as pool:
+                remaining.difference_update(pool.map(lambda receiver: receiver_power_off(receiver, wanted), receivers))
+        # anything that did not answer that way, one at a time
+        for receiver in receivers:
             if not remaining:
                 break
             remaining.discard(receiver_power_off(receiver, remaining))
@@ -227,6 +273,69 @@ def server_property(name):
     return value.variant() if isinstance(value, QDBusVariant) else value
 
 
+def resting(serial):
+    """The Lighthouse driver marks a device that has been left still for a minute."""
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
+    return bool(runtime_dir) and Path(runtime_dir, f"wivrn-still-{serial}").exists()
+
+
+def resting_status(serial):
+    """None while moving; "Idle" when left still, "Not moved" (grey) after ten minutes."""
+    if not resting(serial):
+        return None
+    try:
+        # the marker appears after the first still minute
+        marked = Path(os.environ["XDG_RUNTIME_DIR"], f"wivrn-still-{serial}").stat().st_mtime
+    except OSError:
+        return None
+    return "Not moved" if time() - marked > 9 * 60 else "Idle"
+
+
+def headset_link(tables=("/proc/net/tcp", "/proc/net/tcp6"), port=9757):
+    """"USB" if the headset's connection comes from this machine (adb reverse), else "Wi-Fi"."""
+    link = None
+    for table in tables:
+        try:
+            lines = Path(table).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            local, remote, state = line.split()[1:4]
+            if state != "01" or int(local.rsplit(":", 1)[1], 16) != port:
+                continue
+            address = remote.rsplit(":", 1)[0]
+            # /proc prints each 32 bit word little endian: 127.x ends in 7F, ::1 is the last case
+            loopback = (len(address) == 8 or address[:-8].endswith("FFFF0000")) and address.endswith("7F")
+            if not (loopback or address == "0" * 24 + "01000000"):
+                return "Wi-Fi"
+            link = "USB"
+    return link
+
+
+def round_trip_ms(output):
+    """The kernel's smoothed round trip time in `ss -ti` output."""
+    match = re.search(r"\brtt:([0-9.]+)/", output)
+    return float(match[1]) if match else None
+
+
+def network_latency(port):
+    # measured by the kernel on the headset's own connection: no extra traffic
+    try:
+        return round_trip_ms(subprocess.run(
+            ["ss", "-tinH", "state", "established", f"( sport = :{port} )"],
+            capture_output=True, text=True, timeout=1).stdout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def server_port():
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "wivrn/config.json"
+    try:
+        return int(json.loads(config.read_text())["port"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 9757
+
+
 def session_state():
     connected = server_property("HeadsetConnected")
     if connected is None:
@@ -235,11 +344,14 @@ def session_state():
 
 
 class Monitor(QObject):
-    updated = pyqtSignal(str, object, object)
+    updated = pyqtSignal(str, object, object, object)
+    latency = pyqtSignal(object)
+    playing = pyqtSignal(str)
 
-    def __init__(self):
+    def __init__(self, measure_latency=False):
         super().__init__()
         self.stop = Event()
+        self.measure_latency = measure_latency
 
     def poll(self):
         runtime = None
@@ -262,110 +374,180 @@ class Monitor(QObject):
                     if runtime:
                         runtime.close()
                     state = "Device data unavailable"
-                targets = frozenset(runtime.power_targets) if rows and runtime else frozenset()
+                targets = dict(runtime.power_targets) if rows and runtime else {}
+                link = headset_link(port=server_port()) if state == "Headset connected" else None
                 lighthouse_tracking = bool(rows and runtime and runtime.lighthouse_tracking)
-                snapshot = state, rows + saved_stations(lighthouse_tracking), targets
+                snapshot = state, rows + saved_stations(lighthouse_tracking), targets, link
                 if snapshot != previous:
                     self.updated.emit(*snapshot)
                     previous = snapshot
+                try:
+                    self.playing.emit(runtime.playing() if rows and runtime else "")
+                except (OSError, AttributeError):
+                    self.playing.emit("")
+                if self.measure_latency:
+                    self.latency.emit(network_latency(server_port()) if link == "Wi-Fi" else None)
                 self.stop.wait(1.5)
         finally:
             if runtime:
                 runtime.close()
 
 
+# Device icons are drawn here as shapes, so they stay smooth and all share one height.
+# ponytail: one pixel per point; render at the screen's ratio if someone runs a scaled desktop
+# SteamVR's proportions: controllers tallest, then the headset, then the boxes and trackers
+CONTROLLER_HEIGHT, HEADSET_HEIGHT, BOX_HEIGHT = 36, 30, 26
+
+
+def _circle(x, y, radius):
+    path = QPainterPath()
+    path.addEllipse(QPointF(x, y), radius, radius)
+    return path
+
+
+def _stroked(path, width):
+    stroker = QPainterPathStroker()
+    stroker.setWidth(width)
+    stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+    return stroker.createStroke(path)
+
+
+def _polygon(*points):
+    path = QPainterPath()
+    path.moveTo(*points[0])
+    for point in points[1:]:
+        path.lineTo(*point)
+    path.closeSubpath()
+    return path
+
+
+def device_shape(kind, code, index_controller):
+    if code == "QPRO":
+        strap = QPainterPath()
+        strap.moveTo(22, 90)
+        strap.cubicTo(40, 50, 78, 27, 120, 27)
+        strap.cubicTo(162, 27, 200, 50, 218, 90)
+        strap.cubicTo(180, 76, 60, 76, 22, 90)
+        face = QPainterPath()
+        face.moveTo(4, 152)
+        face.cubicTo(4, 115, 30, 97, 65, 94)
+        face.cubicTo(100, 91, 140, 91, 175, 94)
+        face.cubicTo(210, 97, 236, 115, 236, 152)
+        face.cubicTo(236, 188, 205, 213, 170, 213)
+        face.cubicTo(140, 213, 135, 187, 120, 187)
+        face.cubicTo(105, 187, 100, 213, 70, 213)
+        face.cubicTo(35, 213, 4, 188, 4, 152)
+        for x, y, radius in ((68, 167, 20), (171, 167, 20), (120, 146, 8)):
+            face = face.subtracted(_circle(x, y, radius))
+        return strap.united(face)
+    if kind == "Base station":
+        box = QPainterPath()
+        box.addRoundedRect(QRectF(68, 75, 264, 297), 24, 24)
+        return box.subtracted(_circle(202, 137, 22))
+    if kind == "Headset":
+        visor = QPainterPath()
+        visor.addRoundedRect(QRectF(20, 110, 360, 190), 80, 80)
+        return visor.subtracted(_circle(200, 300, 55))
+    if code in ("L", "R") and index_controller:
+        arc = QPainterPath()
+        arc.moveTo(232, 28)
+        arc.cubicTo(135, 48, 76, 118, 76, 208)
+        arc.cubicTo(76, 285, 118, 345, 182, 372)
+        grip = _polygon((194, 188), (262, 224), (168, 366), (134, 326))
+        shape = _stroked(arc, 40)
+        shape = shape.united(_stroked(_polygon((228, 30), (208, 62)), 26))
+        shape = shape.united(grip.subtracted(_circle(262, 143, 88)))
+        shape = shape.united(_circle(262, 143, 73))
+        return QTransform(-1, 0, 0, 1, 400, 0).map(shape) if code == "R" else shape
+    if "controller" in kind.lower():
+        grip = _stroked(_polygon((200, 220), (170, 350)), 70)
+        return grip.united(_stroked(_circle(220, 140, 105), 34)).united(_circle(220, 190, 55))
+    tracker = QPainterPath()
+    tracker.moveTo(12, 140)
+    tracker.quadTo(14, 118, 40, 118)
+    tracker.quadTo(62, 118, 75, 135)
+    tracker.lineTo(122, 185)
+    tracker.lineTo(150, 112)
+    tracker.quadTo(155, 95, 175, 95)
+    tracker.lineTo(228, 95)
+    tracker.quadTo(247, 95, 252, 112)
+    tracker.lineTo(280, 185)
+    tracker.lineTo(325, 135)
+    tracker.quadTo(338, 118, 362, 118)
+    tracker.quadTo(388, 118, 388, 142)
+    tracker.cubicTo(370, 245, 310, 305, 235, 305)
+    tracker.lineTo(165, 305)
+    tracker.cubicTo(90, 305, 30, 245, 12, 140)
+    return tracker
+
+
 @cache
 def device_icon(kind, code, ready, index_controller=False):
-    if kind == "Base station":
-        key = "station"
-    elif code.startswith("T"):
-        key = "tracker"
-    elif code in ("L", "R") and not index_controller:
-        key = "CTL"
+    shape = device_shape(kind, code, index_controller)
+    bounds = shape.boundingRect()
+    if "controller" in kind.lower():
+        height = CONTROLLER_HEIGHT
     else:
-        key = code
-    state = "ready" if ready else "off"
-    for suffix in ("_2x", ""):
-        asset = QPixmap(str(STEAMVR / f"{ICON_PATHS[key]}_{state}{suffix}.png"))
-        if not asset.isNull():
-            return asset.scaled(45, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-
-    image = QPixmap(34, 26)
+        height = HEADSET_HEIGHT if kind == "Headset" else BOX_HEIGHT
+    scale = min(45 / bounds.width(), height / bounds.height())
+    transform = QTransform()
+    transform.translate(22.5, 19)
+    transform.scale(scale, scale)
+    transform.translate(-bounds.center().x(), -bounds.center().y())
+    shape = transform.map(shape)
+    image = QPixmap(45, 38)
     image.fill(Qt.GlobalColor.transparent)
     with QPainter(image) as painter:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = QColor("#a5cd32" if ready else "#777487")
-        painter.setPen(QPen(color.lighter(125), 1.25))
-        painter.setBrush(color)
-        outline = QPainterPath()
-
-        if kind == "Headset":
-            # Quest Pro's thin curved visor and front camera array.
-            outline.moveTo(3, 9)
-            outline.cubicTo(5, 4, 26, 4, 29, 9)
-            outline.cubicTo(31, 14, 29, 19, 24, 20)
-            outline.cubicTo(20, 20, 19, 17, 16, 17)
-            outline.cubicTo(13, 17, 12, 20, 8, 20)
-            outline.cubicTo(3, 19, 1, 14, 3, 9)
-            painter.drawPath(outline)
-            painter.setBrush(QColor("#242033"))
-            for x, y in ((7, 12), (16, 10), (25, 12)):
-                painter.drawEllipse(QRectF(x - 0.6, y, 1.2, 1.2))
-        elif "controller" in kind.lower():
-            # Mirror the Knuckles grip and its outside tracking arc.
-            painter.save()
-            if code == "R":
-                painter.translate(32, 0)
-                painter.scale(-1, 1)
-            outline.moveTo(21, 3)
-            outline.cubicTo(11, 0, 5, 6, 6, 12)
-            outline.cubicTo(6, 17, 10, 20, 14, 21)
-            outline.cubicTo(19, 26, 22, 23, 20, 19)
-            outline.lineTo(17, 12)
-            outline.cubicTo(22, 12, 25, 6, 21, 3)
-            outline.closeSubpath()
-            painter.drawPath(outline)
-            gap = QPainterPath()
-            gap.moveTo(13, 6)
-            gap.cubicTo(8, 8, 8, 15, 14, 17)
-            gap.lineTo(12, 12)
-            gap.cubicTo(10, 10, 10, 8, 13, 6)
-            painter.fillPath(gap, QColor("#161626"))
-            painter.drawEllipse(QRectF(16, 5, 3, 3))
-            painter.drawLine(14, 12, 18, 19)
-            painter.restore()
-        elif kind == "Base station":
-            # Base Station 2.0 has a curved, dark optical front.
-            outline.moveTo(8, 5)
-            outline.cubicTo(11, 2, 23, 3, 25, 6)
-            outline.lineTo(25, 19)
-            outline.cubicTo(22, 23, 10, 23, 7, 20)
-            outline.lineTo(7, 7)
-            outline.closeSubpath()
-            painter.drawPath(outline)
-            painter.setBrush(QColor("#242033"))
-            painter.drawRoundedRect(QRectF(10, 7, 12, 12), 2.5, 2.5)
-            painter.drawPoint(16, 10)
+        if ready:
+            fill = QLinearGradient(shape.boundingRect().topLeft(), shape.boundingRect().bottomRight())
+            fill.setColorAt(0.05, QColor("#34d27a"))
+            fill.setColorAt(0.5, QColor("#1a9fb4"))
+            fill.setColorAt(0.95, QColor("#3d5cfa"))
         else:
-            # Three-lobed Vive Tracker housing.
-            outline.moveTo(12, 5)
-            outline.cubicTo(14, 2, 19, 2, 21, 6)
-            outline.cubicTo(21, 8, 24, 9, 25, 11)
-            outline.cubicTo(28, 16, 24, 20, 20, 19)
-            outline.cubicTo(17, 23, 12, 22, 10, 18)
-            outline.cubicTo(5, 18, 4, 13, 8, 10)
-            outline.cubicTo(10, 8, 11, 8, 12, 5)
-            outline.closeSubpath()
-            painter.drawPath(outline)
-            painter.drawEllipse(QRectF(13, 10, 7, 7))
-
-    return image.scaled(45, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            fill = QColor("#55545f")
+        painter.fillPath(shape, fill)
+    return image
 
 
 def icon_args(kind, name, number=""):
+    if kind == "Headset" and "quest pro" in name.lower():
+        return "QPRO", False
     code = {"Headset": "HMD", "Left controller": "L", "Right controller": "R",
             "Controller": "CTL", "Base station": f"B{number}"}.get(kind, f"T{number}")
     return code, "knuckles" in name.lower() or "index controller" in name.lower()
+
+
+def link_badge(icon, link):
+    """A copy of the headset icon with a small USB or Wi-Fi mark in its corner."""
+    image = QPixmap(45, 38)
+    image.fill(Qt.GlobalColor.transparent)
+    with QPainter(image) as painter:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        # the mark sits in the empty top right corner, the icon keeps the common height
+        painter.drawPixmap(-3, 3, icon)
+        painter.translate(0, -20)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#161626"))
+        painter.drawEllipse(QRectF(27, 20, 18, 18))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        pen = QPen(QColor("#f3efff"), 1.6)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        if link == "USB":
+            painter.drawLine(36, 23, 36, 35)
+            painter.drawLine(36, 31, 32, 28)
+            painter.drawLine(32, 28, 32, 26)
+            painter.drawLine(36, 29, 40, 27)
+            painter.drawLine(40, 27, 40, 25)
+            painter.setBrush(QColor("#f3efff"))
+            painter.drawEllipse(QRectF(34.5, 33.5, 3, 3))
+        else:
+            for radius in (3.5, 7):
+                # Qt angles are in 1/16 degree, from three o'clock
+                painter.drawArc(QRectF(36 - radius, 33 - radius, 2 * radius, 2 * radius), 45 * 16, 90 * 16)
+            painter.drawPoint(36, 33)
+    return image
 
 
 def tracking_pulse(green, grey, strength):
@@ -439,6 +621,10 @@ class FrameTimePanel(QWidget):
         self.last_frame = None
         self.last_update = 0
         self.label_updated = 0
+        self.latency = None
+
+    def set_latency(self, milliseconds):
+        self.latency = milliseconds
 
     def showEvent(self, event):
         self.last_frame = None
@@ -482,6 +668,8 @@ class FrameTimePanel(QWidget):
                     text += f" / {period / 1000:.1f} ms budget ({1_000_000 / period:.0f} Hz)"
                 self.label.setToolTip(f"{name} · recent average of the slower of CPU and GPU. Graph caps at twice the budget.")
 
+        if self.latency is not None:
+            text += f" · Wi-Fi {self.latency:.0f} ms"
         if (samples, period) != (self.graph.samples, self.graph.period):
             self.graph.samples, self.graph.period = samples, period
             self.graph.update()
@@ -495,10 +683,13 @@ class FrameTimePanel(QWidget):
 
 class DeviceWindow(QWidget):
     shutdown_finished = pyqtSignal(object)
+    single_finished = pyqtSignal(object)
 
     def __init__(self):
         super().__init__()
-        self.power_targets = frozenset()
+        self.power_targets = {}
+        self.busy = False
+        self.single_finished.connect(self.finish_single)
         self.device_rows = []
         self.closing = False
         self.breathing_icons = []
@@ -513,12 +704,18 @@ class DeviceWindow(QWidget):
             QWidget { background: #161626; color: #f3efff; font-size: 12px; }
             QLabel { background: transparent; }
             QLabel#title { font-size: 14px; font-weight: 650; }
+            QLabel#now { font-size: 21px; }
             QToolButton { border: 0; border-radius: 4px; padding: 2px 6px; }
             QToolButton:hover, QToolButton:focus { background: #39334e; }
-            QToolButton#closeButton { font-size: 16px; }
+            QToolButton::menu-indicator { image: none; }
+            QToolButton:checked { background: #4a4166; }
             QToolButton#menuButton { font-size: 14px; }
             QToolButton#menuButton::menu-indicator { image: none; width: 0; }
             QLabel#session, QLabel#deviceCode { color: #bab4d0; }
+            QMenu { border: 1px solid #39334e; padding: 4px; }
+            QMenu::item { padding: 4px 18px; border-radius: 4px; }
+            QMenu::item:selected { background: #4a4166; }
+            QMenu::item:disabled { color: #777487; }
             QScrollArea { border: 0; }
             QScrollBar:horizontal { background: #161626; height: 6px; }
             QScrollBar::handle:horizontal { background: #685a87; border-radius: 3px; min-width: 18px; }
@@ -527,11 +724,11 @@ class DeviceWindow(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(11, 8, 11, 6)
         heading = QHBoxLayout()
-        title = QLabel("WiVRn")
+        title = QLabel(f"WiVRn {wivrn_version()}".strip())
         title.setObjectName("title")
         menu_button = QToolButton()
         menu_button.setObjectName("menuButton")
-        menu_button.setText("☰")
+        menu_button.setIcon(header_icon("menu"))
         menu_button.setAccessibleName("WiVRn menu")
         menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(menu_button)
@@ -549,17 +746,54 @@ class DeviceWindow(QWidget):
         heading.addWidget(logo)
         heading.addWidget(title)
         heading.addStretch()
-        self.session = QLabel("Checking WiVRn…")
-        self.session.setObjectName("session")
-        heading.addWidget(self.session)
+        self.pin_button = QToolButton()
+        self.pin_button.setCheckable(True)
+        self.pin_button.setToolTip("Keep on top of other windows")
+        self.pin_button.setAccessibleName("Keep on top of other windows")
+        self.pin_button.setChecked(self.settings.value("pinned", True, type=bool))
+        self.pin_button.setIcon(header_icon("pinned" if self.pin_button.isChecked() else "pin"))
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, self.pin_button.isChecked())
+        self.pin_button.toggled.connect(self.pin)
+        heading.addWidget(self.pin_button)
+        minimise_button = QToolButton()
+        minimise_button.setIcon(header_icon("minimise"))
+        minimise_button.setToolTip("Minimise")
+        minimise_button.setAccessibleName("Minimise")
+        minimise_button.clicked.connect(self.showMinimized)
+        heading.addWidget(minimise_button)
         close_button = QToolButton()
         close_button.setObjectName("closeButton")
-        close_button.setText("×")
+        close_button.setIcon(header_icon("close"))
         close_button.setToolTip("Power off devices and close")
         close_button.setAccessibleName("Power off devices and close")
         close_button.clicked.connect(self.close)
         heading.addWidget(close_button)
+        for button in (menu_button, self.pin_button, minimise_button, close_button):
+            button.setIconSize(QSize(16, 16))
+            button.setFixedSize(26, 24)
         layout.addLayout(heading)
+        self.now = QLabel("WiVRn")
+        self.now.setObjectName("now")
+        self.now.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.now)
+        self.session = QLabel("Checking WiVRn…")
+        self.session.setObjectName("session")
+        self.session.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.session)
+        divider = QWidget()
+        divider.setFixedHeight(1)
+        divider.setStyleSheet("background: #39334e;")
+        layout.addSpacing(6)
+        layout.addWidget(divider)
+        layout.addSpacing(4)
+        self.state = "Checking WiVRn…"
+        self.app = ""
+        self.playing = None
+        self.playing_since = 0
+        self.playing_timer = QTimer(self)
+        self.playing_timer.setInterval(1000)
+        self.playing_timer.timeout.connect(self.update_now_playing)
+        self.playing_timer.start()
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -575,10 +809,40 @@ class DeviceWindow(QWidget):
         frame_time_action.toggled.connect(self.show_frame_time)
         self.show_frame_time(frame_time_action.isChecked())
 
+    def pin(self, on):
+        self.settings.setValue("pinned", on)
+        self.pin_button.setIcon(header_icon("pinned" if on else "pin"))
+        visible = self.isVisible()
+        # changing window flags hides the window
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, on)
+        if visible:
+            self.show()
+
     def show_frame_time(self, visible):
         self.frame_times.setVisible(visible)
-        self.setFixedSize(485, 182 if visible else 106)
+        self.setFixedSize(485, 252 if visible else 176)
         self.settings.setValue("showFrameTime", visible)
+
+    def set_app(self, app):
+        self.app = app
+        self.update_now_playing()
+
+    def update_now_playing(self, app=None):
+        if self.busy or self.closing:
+            return
+        if app is None:
+            app = self.app if self.state == "Headset connected" else ""
+        if app != self.playing:
+            self.playing, self.playing_since = app, monotonic()
+        if app:
+            minutes, seconds = divmod(int(monotonic() - self.playing_since), 60)
+            hours, minutes = divmod(minutes, 60)
+            clock = f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes}:{seconds:02}"
+            self.now.setText("Now Playing")
+            self.session.setText(f"{app} · {clock}")
+        else:
+            self.now.setText("WiVRn")
+            self.session.setText(self.state)
 
     def animate_tracking(self):
         if not self.isVisible() or self.isMinimized():
@@ -607,6 +871,10 @@ class DeviceWindow(QWidget):
         QApplication.clipboard().setText("\n".join(f"{name}: {status}" for _, name, status in self.device_rows))
 
     def closeEvent(self, event):
+        if self.busy:
+            # one lighthouse_console at a time
+            event.ignore()
+            return
         if not self.power_targets:
             event.accept()
             return
@@ -615,20 +883,40 @@ class DeviceWindow(QWidget):
             return
         self.closing = True
         self.session.setText("Powering off devices…")
-        targets = self.power_targets
+        targets = set(self.power_targets.values())
         Thread(target=lambda: self.shutdown_finished.emit(power_off(targets)), daemon=True).start()
 
     def finish_shutdown(self, remaining):
         if remaining:
             QMessageBox.warning(self, "WiVRn device power", "Could not send a power-off command to:\n" + "\n".join(sorted(remaining)))
-        self.power_targets = frozenset()
+        self.power_targets = {}
         self.close()
 
-    def render(self, state, devices, targets=frozenset()):
+    def device_menu(self, serial, name, position):
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        action = menu.addAction(f"Turn off {name}", lambda: self.turn_off(serial))
+        action.setEnabled(not (self.busy or self.closing))
+        menu.popup(position)
+
+    def turn_off(self, serial):
+        if self.busy or self.closing:
+            return
+        self.busy = True
+        self.session.setText("Powering off…")
+        Thread(target=lambda: self.single_finished.emit(power_off({serial})), daemon=True).start()
+
+    def finish_single(self, remaining):
+        self.busy = False
+        self.session.setText("Could not turn it off" if remaining else "Turned off")
+
+    def render(self, state, devices, targets=None, link=None):
+        targets = targets or {}
         self.device_rows = sorted(devices, key=device_order)
         if not self.closing:
             self.power_targets = targets
-            self.session.setText(state)
+            self.state = state
+            self.update_now_playing()
         self.breathing_icons.clear()
         while self.strip.count():
             self.strip.takeAt(0).widget().deleteLater()
@@ -648,6 +936,15 @@ class DeviceWindow(QWidget):
             details = f"<b>{escape(name)}</b><br>{escape(kind)}<br>{escape(status)}"
             if kind == "Base station":
                 details += "<br>Shared tracking indicator · individual station status unavailable"
+            serial = targets.get((kind, name))
+            if is_headset and link:
+                details += f"<br>Connected by {link}"
+            if serial:
+                details += "<br>Right-click to turn off"
+                badge.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                badge.customContextMenuRequested.connect(
+                    lambda point, serial=serial, name=name, badge=badge:
+                    self.device_menu(serial, name, badge.mapToGlobal(point)))
             badge.setToolTip(details)
             badge.setAccessibleName(f"{name}, {status}")
             layout = QVBoxLayout(badge)
@@ -657,11 +954,13 @@ class DeviceWindow(QWidget):
             icon = QLabel()
             icon.setFixedHeight(38)
             ready = status in ("Tracking", "On", "Streaming", "Lighthouse devices active")
-            if kind not in ("Headset", "Base station") and status in ("Connected", "Detected"):
+            if kind not in ("Headset", "Base station") and status in PULSING:
                 green = device_icon(kind, code, True, is_index)
                 grey = device_icon(kind, code, False, is_index)
                 self.breathing_icons.append((icon, green, grey))
                 icon.setPixmap(tracking_pulse(green, grey, 0.55))
+            elif is_headset and link:
+                icon.setPixmap(link_badge(device_icon(kind, code, ready, is_index), link))
             else:
                 icon.setPixmap(device_icon(kind, code, ready, is_index))
             icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -680,6 +979,44 @@ class DeviceWindow(QWidget):
             self.breathing_timer.stop()
 
 
+@cache
+def wivrn_version():
+    try:
+        output = subprocess.run(["wivrn-server", "--version"], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return output.split()[-1] if output.split() else ""
+
+
+def header_icon(name):
+    """The title bar's own white icons, all drawn on one grid with one line width."""
+    image = QPixmap(64, 64)
+    image.fill(Qt.GlobalColor.transparent)
+    with QPainter(image) as painter:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor("white"), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                            Qt.PenJoinStyle.RoundJoin))
+        if name == "menu":
+            for y in (18, 32, 46):
+                painter.drawLine(12, y, 52, y)
+        elif name == "minimise":
+            painter.drawLine(14, 32, 50, 32)
+        elif name == "close":
+            painter.drawLine(17, 17, 47, 47)
+            painter.drawLine(47, 17, 17, 47)
+        else:  # "pin" is an outline, "pinned" is filled
+            head = QPainterPath()
+            head.moveTo(22, 10)
+            for x, y in ((42, 10), (39, 17), (39, 28), (48, 38), (16, 38), (25, 28), (25, 17)):
+                head.lineTo(x, y)
+            head.closeSubpath()
+            if name == "pinned":
+                painter.setBrush(QColor("white"))
+            painter.drawPath(head)
+            painter.drawLine(32, 40, 32, 55)
+    return QIcon(image)
+
+
 def wivrn_logo():
     return QIcon.fromTheme(
         "io.github.wivrn.wivrn",
@@ -687,7 +1024,7 @@ def wivrn_logo():
     )
 
 
-def wayvr_strip_image(devices):
+def wayvr_strip_image(devices, link=None):
     image = QPixmap(360, 36)
     image.fill(Qt.GlobalColor.transparent)
     devices = sorted(devices, key=device_order)
@@ -703,10 +1040,12 @@ def wayvr_strip_image(devices):
             grey = device_icon(kind, code, False, is_index)
             if status in ("Tracking", "On", "Streaming", "Lighthouse devices active"):
                 icon = green
-            elif status in ("Connected", "Detected"):
+            elif status in PULSING:
                 icon = tracking_pulse(green, grey, 0.55)
             else:
                 icon = grey
+            if kind == "Headset" and link:
+                icon = link_badge(icon, link)
             size = min(step - 2, icon.width())
             height = size * icon.height() / icon.width()
             target = QRectF(x + (step - size) / 2, (image.height() - height) / 2, size, height)
@@ -719,14 +1058,14 @@ def stream_wayvr_strip(app):
     monitor = Monitor()
     previous = None
 
-    def publish(state, devices, targets):
+    def publish(state, devices, targets, link):
         nonlocal previous
-        if devices == previous:
+        if (devices, link) == previous:
             return
-        previous = devices
+        previous = devices, link
         buffer = QBuffer()
         buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-        wayvr_strip_image(devices).save(buffer, "PNG")
+        wayvr_strip_image(devices, link).save(buffer, "PNG")
         payload = bytes(buffer.data())
         try:
             sys.stdout.buffer.write(struct.pack("<I", len(payload)) + payload)
@@ -745,16 +1084,41 @@ def stream_wayvr_strip(app):
     return app.exec()
 
 
+def ask_to_quit(endpoint):
+    running = QLocalSocket()
+    running.connectToServer(endpoint)
+    if running.waitForConnected(500):
+        running.write(b"quit")
+        running.waitForBytesWritten(500)
+
+
+def wants_quit(connection):
+    """A second launch only connects; `--quit` also says so."""
+    if not connection.bytesAvailable():
+        connection.waitForReadyRead(200)
+    return bytes(connection.readAll()) == b"quit"
+
+
 def main():
     if sys.argv[1:] == ["--wayvr-strip"]:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         return stream_wayvr_strip(QApplication([]))
+    # Wayland has no "keep on top" for applications, X11 (XWayland) does
+    platform = os.environ.get("QT_QPA_PLATFORM")
+    if platform is None and os.environ.get("DISPLAY"):
+        os.environ["QT_QPA_PLATFORM"] = "xcb;wayland"
     app = QApplication([])
+    if platform is None:
+        # not for programs started from here, such as the dashboard
+        os.environ.pop("QT_QPA_PLATFORM", None)
     app.setApplicationName("WiVRn Device Status")
     app.setDesktopFileName("io.github.wivrn.DeviceStatus")
     app.setWindowIcon(wivrn_logo())
     window = DeviceWindow()
     endpoint = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.RuntimeLocation) + "/wivrn-device-status"
+    if sys.argv[1:] == ["--quit"]:
+        ask_to_quit(endpoint)
+        return 0
     lock = QLockFile(endpoint + ".lock")
     lock.setStaleLockTime(0)  # held for the whole session, only a dead owner makes it stale
     if not lock.tryLock():
@@ -769,14 +1133,21 @@ def main():
 
     def activate_window():
         while server.hasPendingConnections():
-            server.nextPendingConnection().deleteLater()
+            connection = server.nextPendingConnection()
+            if wants_quit(connection):
+                # exit, not quit: closing the window would power the devices off
+                app.exit(0)
+                return
+            connection.deleteLater()
         window.showNormal()
         window.raise_()
         window.activateWindow()
 
     server.newConnection.connect(activate_window)
-    monitor = Monitor()
+    monitor = Monitor(measure_latency=True)
     monitor.updated.connect(window.render)
+    monitor.latency.connect(window.frame_times.set_latency)
+    monitor.playing.connect(window.set_app)
     app.aboutToQuit.connect(monitor.stop.set)
     Thread(target=monitor.poll, daemon=True).start()
     window.show()

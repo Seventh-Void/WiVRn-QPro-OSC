@@ -53,6 +53,12 @@ bool wivrn_server::open_device_status()
 	return deviceStatusAvailable() and QProcess::startDetached(QCoreApplication::applicationDirPath() + "/wivrn-device-status", {});
 }
 
+void wivrn_server::close_device_status()
+{
+	if (deviceStatusAvailable())
+		QProcess::startDetached(QCoreApplication::applicationDirPath() + "/wivrn-device-status", {"--quit"});
+}
+
 wivrn_server::wivrn_server(QObject * parent) :
         QObject(parent)
 {

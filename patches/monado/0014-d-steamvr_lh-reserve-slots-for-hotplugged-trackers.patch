@@ -161,7 +161,7 @@ index 54ab0990c..862f17614 100644
  
  static constexpr size_t MAX_CONTROLLERS = 16;
  
-@@ -410,12 +411,84 @@ Context::extend_discover()
+@@ -410,12 +411,87 @@ Context::extend_discover()
  
  
  
@@ -220,6 +220,9 @@ index 54ab0990c..862f17614 100644
 +	vr::EVRInitError err = driver->Activate(slot + 1);
 +	if (err != vr::VRInitError_None) {
 +		CTX_ERR("Activating tracker %s failed: error %u", serial, err);
++		// free the slot so that the next time it appears is tried again
++		std::lock_guard lk(this->devices_mut);
++		controller[slot]->attach(nullptr);
 +		return false;
 +	}
 +
@@ -246,7 +249,7 @@ index 54ab0990c..862f17614 100644
  	{
  		std::lock_guard lk(this->devices_mut);
  
-@@ -1079,6 +1152,7 @@ steamvr_lh_create_devices(struct xrt_prober *xp, struct xrt_system_devices *xsys
+@@ -1079,6 +1155,7 @@ steamvr_lh_create_devices(struct xrt_prober *xp, struct xrt_system_devices *xsys
  
  	std::lock_guard lk(ctx->devices_mut);
  	ctx->in_setup = false;

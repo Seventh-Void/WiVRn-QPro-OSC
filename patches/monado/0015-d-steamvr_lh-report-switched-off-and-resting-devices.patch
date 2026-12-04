@@ -1,0 +1,137 @@
+From 8afab63cebbbd4c90f5d2d8615455abf12b08158 Mon Sep 17 00:00:00 2001
+From: Seventh-Void <25708999+Seventh-Void@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 20:54:09 +0000
+Subject: [PATCH] d/steamvr_lh: report switched off and resting devices
+
+Poses stop, or say the device is not connected, once it is off, but the
+last battery reading stayed, so clients showed it as still on. Report no
+battery then. A device that has not moved for a minute is marked with
+$XDG_RUNTIME_DIR/wivrn-still-<serial> until it moves again.
+---
+ src/xrt/drivers/steamvr_lh/device.cpp | 54 ++++++++++++++++++++++++++-
+ src/xrt/drivers/steamvr_lh/device.hpp | 13 +++++++
+ 2 files changed, 66 insertions(+), 1 deletion(-)
+
+diff --git a/src/xrt/drivers/steamvr_lh/device.cpp b/src/xrt/drivers/steamvr_lh/device.cpp
+index 5b9b9c0d8..4f1a10982 100644
+--- a/src/xrt/drivers/steamvr_lh/device.cpp
++++ b/src/xrt/drivers/steamvr_lh/device.cpp
+@@ -14,6 +14,8 @@
+ #include "math/m_relation_history.h"
+ #include "math/m_space.h"
+ 
++#include "os/os_time.h"
++
+ #include "interfaces/context.hpp"
+ 
+ #include "util/u_debug.h"
+@@ -37,6 +39,8 @@
+ #include "device.hpp"
+ 
+ #include <cmath>
++#include <cstdio>
++#include <cstdlib>
+ #include <functional>
+ #include <cstring>
+ #include <numbers>
+@@ -810,7 +814,9 @@ Device::get_pose(uint64_t at_timestamp_ns, xrt_space_relation *out_relation)
+ xrt_result_t
+ Device::get_battery_status(bool *out_present, bool *out_charging, float *out_charge)
+ {
+-	*out_present = this->provides_battery_status;
++	// The driver keeps the last charge of a device that was switched off: only report it while poses arrive.
++	const int64_t seen = this->connected_ns;
++	*out_present = this->provides_battery_status && seen != 0 && os_monotonic_get_ns() - seen < int64_t{3} * U_TIME_1S_IN_NS;
+ 	*out_charging = this->charging;
+ 	*out_charge = this->charge;
+ 	return XRT_SUCCESS;
+@@ -1165,9 +1171,55 @@ operator|=(xrt_space_relation_flags &a, xrt_space_relation_flags b)
+ 	return a;
+ }
+ 
++void
++Device::set_still(bool value) const
++{
++	const char *runtime_dir = std::getenv("XDG_RUNTIME_DIR");
++	if (runtime_dir == nullptr) {
++		return;
++	}
++	still = value;
++	const std::string path = std::string(runtime_dir) + "/wivrn-still-" + serial;
++	if (!value) {
++		std::remove(path.c_str());
++	} else if (FILE *file = std::fopen(path.c_str(), "w")) {
++		std::fclose(file);
++	}
++}
++
++void
++Device::note_movement(const vr::DriverPose_t &pose, int64_t now_ns) const
++{
++	double distance_squared = 0;
++	for (int i = 0; i < 3; ++i) {
++		const double step = pose.vecPosition[i] - still_position[i];
++		distance_squared += step * step;
++	}
++	const vr::HmdQuaternion_t &a = pose.qRotation, &b = still_rotation;
++	const double dot = std::abs(a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z);
++
++	// more than 1 cm or about 2 degrees away from where it was resting
++	if (moved_ns == 0 || distance_squared > 0.01 * 0.01 || dot < 0.99985) {
++		if (moved_ns == 0 || still) {
++			set_still(false); // also removes a marker left by an earlier run
++		}
++		std::copy(std::begin(pose.vecPosition), std::end(pose.vecPosition), still_position);
++		still_rotation = pose.qRotation;
++		moved_ns = now_ns;
++	} else if (!still && now_ns - moved_ns > int64_t{60} * U_TIME_1S_IN_NS) {
++		set_still(true);
++	}
++}
++
+ void
+ Device::update_pose(const vr::DriverPose_t &newPose) const
+ {
++	if (newPose.deviceIsConnected) {
++		const int64_t now_ns = os_monotonic_get_ns();
++		connected_ns = now_ns;
++		note_movement(newPose, now_ns);
++	}
++
+ 	xrt_space_relation relation = {};
+ 
+ 	if (newPose.poseIsValid) {
+diff --git a/src/xrt/drivers/steamvr_lh/device.hpp b/src/xrt/drivers/steamvr_lh/device.hpp
+index 92b08854f..6f7db2330 100644
+--- a/src/xrt/drivers/steamvr_lh/device.hpp
++++ b/src/xrt/drivers/steamvr_lh/device.hpp
+@@ -20,6 +20,7 @@
+ 
+ #include "openvr_driver.h"
+ 
++#include <atomic>
+ #include <string>
+ #include <vector>
+ #include <memory>
+@@ -121,6 +122,18 @@ protected:
+ 	bool provides_battery_status{false};
+ 	bool charging{false};
+ 	float charge{1.0F};
++	//! When the driver last reported the device connected, 0 if it never did.
++	mutable std::atomic<int64_t> connected_ns{0};
++
++	//! Marks a device left lying still, with the file `$XDG_RUNTIME_DIR/wivrn-still-<serial>`.
++	void
++	note_movement(const vr::DriverPose_t &pose, int64_t now_ns) const;
++	void
++	set_still(bool value) const;
++	mutable double still_position[3]{};
++	mutable vr::HmdQuaternion_t still_rotation{};
++	mutable int64_t moved_ns{0};
++	mutable bool still{false};
+ 
+ 	vr::ETrackedPropertyError
+ 	handle_generic_property_write(const vr::PropertyWrite_t &prop);
+-- 
+2.56.1
+

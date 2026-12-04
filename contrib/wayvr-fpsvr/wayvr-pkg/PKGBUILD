@@ -11,7 +11,7 @@
 
 pkgname=wayvr
 pkgver=26.12.0
-pkgrel=1.4
+pkgrel=1.5
 pkgdesc="Your way to enjoy VR on Linux! Access your Wayland/X11 desktop from SteamVR/Monado (OpenVR+OpenXR support)"
 url="https://github.com/wayvr-org/wayvr"
 arch=('x86_64')
@@ -56,7 +56,7 @@ sha256sums=("934df197f9b4a4410da0db1e5a64b71502ef20625f113ac66d611c58fed9c1c9"
             "cce64285be98fa2f45539a809ae30949c94bfc8c0d3711f9f27b7934ed43443d"
             "fcad54bf47e831aee9f69f67015be8c5a811aad4761af861d9f4c723f34dfddd"
             "72fee651189ed7f2f607d8fc80df16c961f2de64d5f80cbd5db1c380c257daa9"
-            "e879e149367b6d25a033a41e17d77cc659c3f4dfe670d720c0bb3f8e5e667340")
+            "d0b1027c28c162b000df9d1cb61a9221da8707ffc44b3d183d306564dc61a2d9")
 optdepends=("wivrn-dashboard: live WiVRn devices in the dashboard")
 options=(!lto)
 

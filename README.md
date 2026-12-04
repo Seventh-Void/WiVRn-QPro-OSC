@@ -126,7 +126,7 @@ From the [latest release](https://github.com/Seventh-Void/WiVRn-QPro-OSC/release
 
 | You use | Part 1 | Part 2 (optional) |
 |---|---|---|
-| Arch Linux, CachyOS, EndeavourOS, Manjaro | `wivrn-server-26.11-4-x86_64.pkg.tar.zst` and `wivrn-dashboard-26.11-4-x86_64.pkg.tar.zst` | `wayvr-26.12.0-1.3-x86_64.pkg.tar.zst` and `wayvr-watch-stats.tar.gz` |
+| Arch Linux, CachyOS, EndeavourOS, Manjaro | `wivrn-server-26.11-15-x86_64.pkg.tar.zst` and `wivrn-dashboard-26.11-15-x86_64.pkg.tar.zst` | `wayvr-26.12.0-1.5-x86_64.pkg.tar.zst` and `wayvr-watch-stats.tar.gz` |
 | Fedora, Debian, Ubuntu, Mint | nothing: you build it with the commands below | `wayvr-watch-stats.tar.gz` (WayVR itself you build with the commands below) |
 
 `SHA256SUMS` is optional: it lets you check the downloads with `sha256sum -c --ignore-missing SHA256SUMS`.
@@ -146,7 +146,7 @@ Pick your distribution.
 With the two downloaded packages, in the folder you downloaded them to:
 
 ```sh
-sudo pacman -U wivrn-server-26.11-4-x86_64.pkg.tar.zst wivrn-dashboard-26.11-4-x86_64.pkg.tar.zst
+sudo pacman -U wivrn-server-26.11-15-x86_64.pkg.tar.zst wivrn-dashboard-26.11-15-x86_64.pkg.tar.zst
 ```
 
 Or build the packages yourself instead:
@@ -332,7 +332,7 @@ Optional: the stats and graphs also work with your distribution's WayVR. The pat
 With the downloaded package:
 
 ```sh
-sudo pacman -U wayvr-26.12.0-1.3-x86_64.pkg.tar.zst
+sudo pacman -U wayvr-26.12.0-1.5-x86_64.pkg.tar.zst
 ```
 
 Or build it yourself (needs the `~/WiVRn-QPro-OSC` clone from Part 1, or clone it now):
@@ -415,9 +415,9 @@ Follow [Install](#install). The device icons and 3D models also need the patched
 
 ### Device status window
 
-<p align="center"><img src="images/fork/device-status.png" alt="Device Status window: headset, both controllers, three trackers (two switched off) and two base stations"></p>
+<p align="center"><img src="images/fork/device-status-2.1.png" alt="Device Status window: headset, both controllers, three trackers and two base stations"></p>
 
-Open it from the WiVRn dashboard → **Device Status**. It is a small window, a bit like SteamVR's status window, showing your headset, controllers, trackers and base stations. Hover over an icon for its name and state. A solid controller or tracker icon is tracking, or, where WiVRn can't report tracking (including 26.11), switched on: it reports a battery level. A pulsing icon means neither is known.
+It opens by itself when the headset connects (the dashboard goes to the tray), or from the WiVRn dashboard → **Device Status**. It is a small window, a bit like SteamVR's status window: **Now Playing** with the game and how long, and your headset, controllers, trackers and base stations. It stays on top of other windows until you unpin it. Hover over an icon for its name and state. A blue-green controller or tracker is tracking, or, where WiVRn can't report tracking (including 26.11), switched on. It pulses when left still, and for five minutes after it stops reporting. It turns grey when switched off from here, or after being still for ten minutes. Right-click a Lighthouse controller or tracker to turn just that one off.
 
 The **☰** menu has **Open WiVRn dashboard**, **Copy device status**, **Show frame time** (graph of the running game's frame time) and **Power off devices and close**.
 
@@ -425,7 +425,7 @@ The **☰** menu has **Open WiVRn dashboard**, **Copy device status**, **Show fr
 > **Closing the window (×) also powers off your controllers and trackers** that SteamVR's `lighthouse_console` can reach. Minimise it if you only want it out of the way.
 
 - Needs PyQt6. Not available in the Flatpak.
-- Power-off and the SteamVR device icons need SteamVR in `~/.local/share/Steam`. Without it, simpler built-in icons are drawn.
+- Power-off needs SteamVR in `~/.local/share/Steam`.
 - Base stations come from SteamVR's saved room setup and share one status: they can't be checked one by one.
 
 ### Device icons in WayVR

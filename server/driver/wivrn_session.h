@@ -41,6 +41,7 @@
 #include "wivrn_uinput.h"
 #include "xrt/xrt_results.h"
 #include "xrt/xrt_system.h"
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -78,6 +79,7 @@ class wivrn_session : public xrt_system_devices
 	xrt_space_overseer * space_overseer;
 	xrt_system_compositor * system_compositor;
 
+	std::atomic<bool> headset_visible{true};
 	std::mutex roles_mutex;
 	xrt_system_roles roles{
 	        .generation_id = 1,
@@ -213,6 +215,12 @@ public:
 			*net_exception.lock() = std::current_exception();
 			throw;
 		}
+	}
+
+	//! False while the headset reports that the application is not on screen, as when asleep.
+	bool is_headset_visible() const
+	{
+		return headset_visible;
 	}
 
 	template <typename T>

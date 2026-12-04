@@ -15,11 +15,65 @@ Kirigami.ApplicationWindow {
         id: select_usb_device
     }
 
+    // Like SteamVR: with a headset connected, Device Status is what you see.
+    Connections {
+        target: WivrnServer
+        function onHeadsetConnectedChanged() {
+            if (WivrnServer.headsetConnected && WivrnServer.open_device_status())
+                root.visible = false;
+        }
+    }
+
     SystemTrayIcon {
         id: systray
         visible: true
         icon.source: Qt.resolvedUrl("wivrn.svg")
-        onActivated: root.visible = !root.visible
+        onActivated: reason => {
+            if (reason != SystemTrayIcon.Context)
+                root.visible = !root.visible;
+        }
+        menu: Menu {
+            MenuItem {
+                text: i18n("Open WiVRn")
+                onTriggered: {
+                    root.visible = true;
+                    root.raise();
+                    root.requestActivate();
+                }
+            }
+            MenuItem {
+                text: i18n("Quit everything")
+                onTriggered: {
+                    if (WivrnServer.sessionRunning) {
+                        root.visible = true;
+                        confirm_quit_all.open();
+                    } else {
+                        root.quit_all();
+                    }
+                }
+            }
+        }
+    }
+
+    property bool quitting_all: false
+
+    // The server (WayVR ends with it), Device Status, then this dashboard.
+    function quit_all() {
+        quitting_all = true;
+        WivrnServer.close_device_status();
+        if (WivrnServer.serverStatus == WivrnServer.Started)
+            WivrnServer.stop_server();
+        Qt.quit();
+    }
+
+    Kirigami.PromptDialog {
+        id: confirm_quit_all
+        title: i18n("Quit everything")
+        subtitle: i18n("A headset session is running.\nThis ends it and closes WiVRn and Device Status.")
+        iconName: "dialog-warning"
+        popupType: Controls.Popup.Native
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onAccepted: root.quit_all()
     }
 
     Component{
@@ -37,7 +91,7 @@ Kirigami.ApplicationWindow {
     }
 
     onClosing: (close) => {
-        if (WivrnServer.ownServer && WivrnServer.sessionRunning)
+        if (!root.quitting_all && WivrnServer.ownServer && WivrnServer.sessionRunning)
         {
             close.accepted = false;
             confirm_close.open();
@@ -450,7 +504,11 @@ Kirigami.ApplicationWindow {
                 text: i18n("Device Status")
                 icon.name: "input-gaming-symbolic"
                 visible: WivrnServer.deviceStatusAvailable
-                onTriggered: WivrnServer.open_device_status()
+                onTriggered: {
+                    // out of the way: Device Status's menu brings the dashboard back
+                    if (WivrnServer.open_device_status())
+                        root.visible = false;
+                }
             },
             Kirigami.Action {
                 text: i18n("Settings")

@@ -184,6 +184,7 @@ public:
 	Q_PROPERTY(bool deviceStatusAvailable READ deviceStatusAvailable CONSTANT)
 	bool deviceStatusAvailable() const;
 	Q_INVOKABLE bool open_device_status();
+	Q_INVOKABLE void close_device_status();
 
 	// Authentication
 	Q_PROPERTY(QString pin READ pin NOTIFY pinChanged)
