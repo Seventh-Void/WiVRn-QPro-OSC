@@ -3,12 +3,15 @@
 #   share connects at once from a saved PipeWire token.
 # - fpsvr-settings-tab.patch: "FPS stats" tab in the dashboard Settings, for wayvr-stats.
 # - wivrn-device-strip.patch: WiVRn device icons in the dashboard's bottom bar.
+# - dashboard-where-you-look.patch: the dashboard button opens the dashboard where you're looking.
+# - device-models.patch: 3D models of Lighthouse controllers and trackers where they are
+#   (Settings -> Overlays -> Device models, off by default; needs SteamVR installed).
 # Usage: makepkg -si   (from this folder)
 # Maintainer: galister <galister-dev at pm dot me>
 
 pkgname=wayvr
 pkgver=26.12.0
-pkgrel=1.1
+pkgrel=1.3
 pkgdesc="Your way to enjoy VR on Linux! Access your Wayland/X11 desktop from SteamVR/Monado (OpenVR+OpenXR support)"
 url="https://github.com/wayvr-org/wayvr"
 arch=('x86_64')
@@ -45,11 +48,15 @@ provides=("$pkgname")
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
         "screencast-status-crash.patch"
         "fpsvr-settings-tab.patch"
-        "wivrn-device-strip.patch")
+        "wivrn-device-strip.patch"
+        "dashboard-where-you-look.patch"
+        "device-models.patch")
 sha256sums=("934df197f9b4a4410da0db1e5a64b71502ef20625f113ac66d611c58fed9c1c9"
             "0b46c39968153e5a8b50ee42eda48abde91fe5df1aa9ba630a94b983a3c92118"
             "cce64285be98fa2f45539a809ae30949c94bfc8c0d3711f9f27b7934ed43443d"
-            "fcad54bf47e831aee9f69f67015be8c5a811aad4761af861d9f4c723f34dfddd")
+            "fcad54bf47e831aee9f69f67015be8c5a811aad4761af861d9f4c723f34dfddd"
+            "72fee651189ed7f2f607d8fc80df16c961f2de64d5f80cbd5db1c380c257daa9"
+            "f5fe23bc0fe3c037d5a73a83bb27e4ceb2831ab793199137faeef33da6b80cb7")
 optdepends=("wivrn-dashboard: live WiVRn devices in the dashboard")
 options=(!lto)
 
@@ -65,6 +72,8 @@ prepare() {
   # "FPS stats" tab in Settings: writes ~/.config/wayvr-stats/settings.json for wayvr-stats.
   patch -Np1 -i "$srcdir/fpsvr-settings-tab.patch"
   patch -Np1 -i "$srcdir/wivrn-device-strip.patch"
+  patch -Np1 -i "$srcdir/dashboard-where-you-look.patch"
+  patch -Np1 -i "$srcdir/device-models.patch"
   cd "$pkgname"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
   cd "../${pkgname}ctl"

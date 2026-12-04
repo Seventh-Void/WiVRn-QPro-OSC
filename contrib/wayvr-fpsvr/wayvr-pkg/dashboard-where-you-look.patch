@@ -1,0 +1,24 @@
+--- a/wayvr/src/windowing/manager.rs
++++ b/wayvr/src/windowing/manager.rs
+@@ -297,11 +297,21 @@
+                 self.set_edit_mode(!self.edit_mode, app)?;
+             }
+             OverlayTask::ToggleDashboard => {
++                let anchor_local = self.anchor_local;
+                 if let Some(overlay) =
+                     self.mut_by_selector(&OverlaySelector::Name(DASH_NAME.into()))
+                 {
+                     if overlay.config.active_state.is_none() {
+                         overlay.config.activate(app, true);
++                        // Open where the user is looking: a Floating overlay otherwise lands on the
++                        // anchor, which only show/hide moves. The anchor stays, so nothing else jumps.
++                        let hmd = snap_upright(app.input_state.hmd, Vec3A::Y);
++                        let local = anchor_local * overlay.config.default_state.transform;
++                        let to_anchor = app.anchor.inverse();
++                        if let Some(state) = overlay.config.active_state.as_mut() {
++                            state.transform = hmd * local;
++                            state.saved_transform = Some(to_anchor * state.transform);
++                        }
+                     } else {
+                         overlay.config.deactivate();
+                     }

@@ -1,0 +1,1192 @@
+--- a/dash-frontend/assets/lang/de.json
++++ b/dash-frontend/assets/lang/de.json
+@@ -205,6 +205,8 @@
+ 		"SNAP_ANGLE_DEG": "Snap-Winkel für Fenster-Neigung & Rollen",
+ 		"SNAP_ANGLE_DEG_HELP": "Gegriffene Fenster rasten auf der Nick- und Rollachse in diesem Winkel ein.",
+ 		"ENABLE_WATCH": "Handgelenk-Uhr aktivieren",
++		"DEVICE_MODELS": "Device models (beta)",
++		"ENABLE_DEVICE_MODELS": "Show controller and tracker models",
+ 		"SETS_ON_WATCH": "Sets auf Handgelenk-Uhr",
+ 		"SKYBOX": "Skymap",
+ 		"SKYMAP_ALREADY_DOWNLOADED": "Diese Skymap ist bereits heruntergeladen. Wähle eine Aktion aus.",
+--- a/dash-frontend/assets/lang/en.json
++++ b/dash-frontend/assets/lang/en.json
+@@ -233,6 +233,8 @@
+ 		"SNAP_ANGLE_DEG": "Window pitch & roll snap angle",
+ 		"SNAP_ANGLE_DEG_HELP": "Grabbed windows snap to this angle on pitch and roll axis.",
+ 		"ENABLE_WATCH": "Enable watch",
++		"DEVICE_MODELS": "Device models (beta)",
++		"ENABLE_DEVICE_MODELS": "Show controller and tracker models",
+ 		"SETS_ON_WATCH": "Sets on watch",
+ 		"SKYBOX": "Skymap",
+ 		"SKYMAP_ALREADY_DOWNLOADED": "This skymap is already downloaded. Select desired action.",
+--- a/dash-frontend/assets/lang/es.json
++++ b/dash-frontend/assets/lang/es.json
+@@ -205,6 +205,8 @@
+ 		"SNAP_ANGLE_DEG": "Ángulo de ajuste de inclinación y rotación de ventana",
+ 		"SNAP_ANGLE_DEG_HELP": "Las ventanas agarradas se ajustan a este ángulo en los ejes de cabeceo y balanceo.",
+ 		"ENABLE_WATCH": "Habilitar reloj",
++		"DEVICE_MODELS": "Device models (beta)",
++		"ENABLE_DEVICE_MODELS": "Show controller and tracker models",
+ 		"SETS_ON_WATCH": "Sets en el reloj",
+ 		"SKYBOX": "Skymap",
+ 		"SKYMAP_ALREADY_DOWNLOADED": "Este skymap ya está descargado. Selecciona la acción deseada.",
+--- a/dash-frontend/assets/lang/it.json
++++ b/dash-frontend/assets/lang/it.json
+@@ -205,6 +205,8 @@
+ 		"SNAP_ANGLE_DEG": "Angolo di snap beccheggio e rollio finestre",
+ 		"SNAP_ANGLE_DEG_HELP": "Le finestre afferrate si allineano a questo angolo sugli assi di beccheggio e rollio.",
+ 		"ENABLE_WATCH": "Attiva orologio",
++		"DEVICE_MODELS": "Device models (beta)",
++		"ENABLE_DEVICE_MODELS": "Show controller and tracker models",
+ 		"SETS_ON_WATCH": "Set sull'orologio",
+ 		"SKYBOX": "Skymap",
+ 		"SKYMAP_ALREADY_DOWNLOADED": "Questo skymap è già stato scaricato. Seleziona l'azione desiderata.",
+--- a/dash-frontend/assets/lang/ja.json
++++ b/dash-frontend/assets/lang/ja.json
+@@ -205,6 +205,8 @@
+ 		"SNAP_ANGLE_DEG": "ウィンドウのピッチ・ロール吸着角",
+ 		"SNAP_ANGLE_DEG_HELP": "掴んでいるウィンドウが、ピッチ軸とロール軸でこの角度にスナップします。",
+ 		"ENABLE_WATCH": "ウォッチを有効にする",
++		"DEVICE_MODELS": "Device models (beta)",
++		"ENABLE_DEVICE_MODELS": "Show controller and tracker models",
+ 		"SETS_ON_WATCH": "ウォッチにセットを表示",
+ 		"SKYBOX": "スカイマップ",
+ 		"SKYMAP_ALREADY_DOWNLOADED": "このスカイマップはすでにダウンロード済みです。操作を選択してください。",
+--- a/dash-frontend/assets/lang/pl.json
++++ b/dash-frontend/assets/lang/pl.json
+@@ -205,6 +205,8 @@
+ 		"SNAP_ANGLE_DEG": "Kąt przyciągania pochylenia i obrotu okna",
+ 		"SNAP_ANGLE_DEG_HELP": "Chwycone okna przyciągają się do tego kąta na osi pochylenia i obrotu.",
+ 		"ENABLE_WATCH": "Włącz zegarek",
++		"DEVICE_MODELS": "Device models (beta)",
++		"ENABLE_DEVICE_MODELS": "Show controller and tracker models",
+ 		"SETS_ON_WATCH": "Zestawy na zegarku",
+ 		"SKYBOX": "Skymap",
+ 		"SKYMAP_ALREADY_DOWNLOADED": "Ta skymapa jest już pobrana. Wybierz żądaną akcję.",
+--- a/dash-frontend/assets/lang/sv.json
++++ b/dash-frontend/assets/lang/sv.json
+@@ -221,6 +221,8 @@
+ 		"SNAP_ANGLE_DEG": "Snapvinkel för fönster (pitch & roll)",
+ 		"SNAP_ANGLE_DEG_HELP": "Greppade fönster snäpps till denna vinkel på pitch- och rollaxeln.",
+ 		"ENABLE_WATCH": "Aktivera klockan",
++		"DEVICE_MODELS": "Device models (beta)",
++		"ENABLE_DEVICE_MODELS": "Show controller and tracker models",
+ 		"SETS_ON_WATCH": "Set på klockan",
+ 		"SKYBOX": "Skymap",
+ 		"SKYMAP_ALREADY_DOWNLOADED": "Denna skymap är redan nedladdad. Välj åtgärd.",
+--- a/dash-frontend/assets/lang/zh_CN.json
++++ b/dash-frontend/assets/lang/zh_CN.json
+@@ -205,6 +205,8 @@
+ 		"SNAP_ANGLE_DEG": "窗口俯仰与翻滚吸附角度",
+ 		"SNAP_ANGLE_DEG_HELP": "抓取窗口在俯仰轴和翻滚轴上按此角度对齐。",
+ 		"ENABLE_WATCH": "启用手表",
++		"DEVICE_MODELS": "Device models (beta)",
++		"ENABLE_DEVICE_MODELS": "Show controller and tracker models",
+ 		"SETS_ON_WATCH": "手表显示套装",
+ 		"SKYBOX": "天空图",
+ 		"SKYMAP_ALREADY_DOWNLOADED": "此天空盒已下载。请选择操作。",
+--- a/dash-frontend/src/tab/settings/mod.rs
++++ b/dash-frontend/src/tab/settings/mod.rs
+@@ -464,6 +464,7 @@
+ 			Self::DefaultPositioning => Ok("APP_SETTINGS.DEFAULT_POSITIONING"),
+ 			Self::DoubleCursorFix => Ok("APP_SETTINGS.DOUBLE_CURSOR_FIX"),
+ 			Self::EnableWatch => Ok("APP_SETTINGS.ENABLE_WATCH"),
++			Self::EnableDeviceModels => Ok("APP_SETTINGS.ENABLE_DEVICE_MODELS"),
+ 			Self::FocusFollowsMouseMode => Ok("APP_SETTINGS.FOCUS_FOLLOWS_MOUSE_MODE"),
+ 			Self::GridOpacity => Ok("APP_SETTINGS.GRID_OPACITY"),
+ 			Self::HandsfreeAltTab => Ok("APP_SETTINGS.HANDSFREE_ALT_TAB"),
+--- a/dash-frontend/src/tab/settings/tab_overlays.rs
++++ b/dash-frontend/src/tab/settings/tab_overlays.rs
+@@ -137,6 +137,12 @@
+ 			})?;
+ 		}
+ 
++		// Device models
++		{
++			let c = options_category(par.mp, c, "APP_SETTINGS.DEVICE_MODELS", "@/dashboard/watch.svg")?;
++			options_checkbox(par.mp, c, SettingType::EnableDeviceModels)?;
++		}
++
+ 		// Watch
+ 		{
+ 			let c = options_category(par.mp, c, "APP_SETTINGS.WATCH", "@/dashboard/watch.svg")?;
+--- a/wayvr/build.rs
++++ b/wayvr/build.rs
+@@ -4,6 +4,8 @@
+ const SHADERS: &[(&str, ShaderKind)] = &[
+     ("quad.vert", ShaderKind::Vertex),
+     ("color.frag", ShaderKind::Fragment),
++    ("model.vert", ShaderKind::Vertex),
++    ("model.frag", ShaderKind::Fragment),
+     ("grid.frag", ShaderKind::Fragment),
+     ("screen.frag", ShaderKind::Fragment),
+     ("simple.frag", ShaderKind::Fragment),
+--- /dev/null
++++ b/wayvr/src/backend/openxr/devices.rs
+@@ -0,0 +1,529 @@
++//! Draws `SteamVR`'s model of each tracked device where it is, using `XR_MNDX_xdev_space`
++//! (Monado/WiVRn). The models are read from the user's own `SteamVR` install.
++
++use std::{
++    ffi::{CStr, c_char, c_void},
++    path::Path,
++    sync::Arc,
++};
++
++use glam::{Affine3A, EulerRot, Mat4, Quat, Vec3, Vec3A, Vec4};
++use openxr::{self as xr, sys, sys::Handle};
++use wgui::gfx::{
++    Buffer, BufferUsage, CommandBufferUsage, Format, ImageUsage, ImageView, PrimitiveTopology,
++    Scissor, Vertex, VertexAttribute, VertexFormat,
++    cmd::WGfxClearMode,
++    pipeline::{DescriptorSet, WGfxPipeline, WPipelineCreateInfo},
++};
++
++use super::{
++    CompositionLayer, XrState, helpers,
++    swapchain::{SwapchainOpts, WlxSwapchain, create_swapchain},
++};
++use crate::{graphics::GpuFutures, state::AppState};
++
++pub(super) const EXTENSION: &[u8] = b"XR_MNDX_xdev_space\0";
++
++const EYE_SIZE: u32 = 1536;
++const NEAR: f32 = 0.05;
++const FAR: f32 = 100.0;
++const MODELS_DIR: &str = ".local/share/Steam/steamapps/common/SteamVR/drivers";
++
++#[repr(C)]
++struct CreateListInfo {
++    ty: i32,
++    next: *const c_void,
++}
++
++#[repr(C)]
++struct GetInfo {
++    ty: i32,
++    next: *const c_void,
++    id: u64,
++}
++
++#[repr(C)]
++struct Properties {
++    ty: i32,
++    next: *mut c_void,
++    name: [c_char; 256],
++    serial: [c_char; 256],
++    can_create_space: sys::Bool32,
++}
++
++#[repr(C)]
++struct CreateSpaceInfo {
++    ty: i32,
++    next: *const c_void,
++    list: u64,
++    id: u64,
++    offset: xr::Posef,
++}
++
++type CreateList = unsafe extern "system" fn(sys::Session, *const CreateListInfo, *mut u64) -> sys::Result;
++type Enumerate = unsafe extern "system" fn(u64, u32, *mut u32, *mut u64) -> sys::Result;
++type GetProperties = unsafe extern "system" fn(u64, *const GetInfo, *mut Properties) -> sys::Result;
++type CreateSpace = unsafe extern "system" fn(sys::Session, *const CreateSpaceInfo, *mut sys::Space) -> sys::Result;
++
++const TEXTURE_SIZE: u32 = 1024;
++
++#[derive(Clone, Copy, Default)]
++struct Corner {
++    pos: Vec3A,
++    uv: [f32; 2],
++}
++
++type Triangle = [Corner; 3];
++
++#[repr(C)]
++#[derive(Clone, Copy)]
++struct ModelVertex {
++    in_xy: [f32; 2],
++    in_z: f32,
++    in_uv: [f32; 2],
++}
++
++impl Vertex for ModelVertex {
++    fn attributes() -> Vec<VertexAttribute> {
++        vec![
++            VertexAttribute::new(0, VertexFormat::R32g32Sfloat, std::mem::offset_of!(Self, in_xy) as u32),
++            VertexAttribute::new(1, VertexFormat::R32Sfloat, std::mem::offset_of!(Self, in_z) as u32),
++            VertexAttribute::new(2, VertexFormat::R32g32Sfloat, std::mem::offset_of!(Self, in_uv) as u32),
++        ]
++    }
++}
++
++/// A model uploaded once; the GPU moves it.
++struct Model {
++    vertices: Arc<Buffer<ModelVertex>>,
++    count: u32,
++    texture: Arc<DescriptorSet>,
++}
++
++/// `model_to_eye` and `projection` of one device in one eye.
++struct Transforms {
++    buffer: Arc<Buffer<f32>>,
++    set: Arc<DescriptorSet>,
++}
++
++struct Device {
++    space: sys::Space,
++    /// From the pose the runtime locates to the origin of `SteamVR`'s model.
++    model_offset: Affine3A,
++    model: Arc<Model>,
++    transforms: [Transforms; 2],
++    tracked: bool,
++}
++
++struct Eye {
++    swapchain: WlxSwapchain,
++    depth: Arc<ImageView>,
++    pose: xr::Posef,
++    fov: xr::Fovf,
++}
++
++pub(super) struct DeviceModels {
++    devices: Vec<Device>,
++    pipeline: Arc<WGfxPipeline<ModelVertex>>,
++    eyes: Vec<Eye>,
++    /// Set by `update` when there is something to show this frame.
++    visible: bool,
++}
++
++/// Which `SteamVR` model stands for a device, and whether it is located by an Index grip pose.
++fn model_for(name: &str) -> Option<(&'static str, Affine3A)> {
++    let name = name.to_ascii_lowercase();
++    if name.contains("knuckles") {
++        let right = name.contains("right");
++        let model = if right {
++            "indexcontroller/resources/rendermodels/valve_controller_knu_1_0_right/valve_controller_knu_1_0_right.obj"
++        } else {
++            "indexcontroller/resources/rendermodels/valve_controller_knu_1_0_left/valve_controller_knu_1_0_left.obj"
++        };
++        Some((model, index_grip_offset(right).inverse()))
++    } else if name.contains("tracker") {
++        Some((
++            "htc/resources/rendermodels/vr_tracker_vive_1_0/vr_tracker_vive_1_0.obj",
++            Affine3A::IDENTITY,
++        ))
++    } else {
++        None
++    }
++}
++
++/// Where Monado puts the grip pose relative to the Index controller's own origin
++/// (`vive_poses.c`), which is also the origin of the model.
++fn index_grip_offset(right: bool) -> Affine3A {
++    let side = if right { -1.0 } else { 1.0 };
++    let rotation = Quat::from_euler(
++        EulerRot::ZYX,
++        (0.303f32 * side).to_radians(),
++        (-2.071f32 * side).to_radians(),
++        15.392f32.to_radians(),
++    );
++    Affine3A::from_rotation_translation(rotation, Vec3::new(0.0, -0.015, 0.13))
++}
++
++/// Positions, texture coordinates and faces of a Wavefront OBJ; polygons are split into fans.
++fn parse_obj(text: &str) -> Vec<Triangle> {
++    fn pick<T: Copy>(list: &[T], word: Option<&str>) -> Option<T> {
++        let index: isize = word?.parse().ok()?;
++        let index = if index < 0 { list.len() as isize + index } else { index - 1 };
++        list.get(usize::try_from(index).ok()?).copied()
++    }
++
++    let mut positions = Vec::new();
++    let mut uvs = Vec::new();
++    let mut triangles = Vec::new();
++    for line in text.lines() {
++        let mut words = line.split_ascii_whitespace();
++        let kind = words.next();
++        let mut next = || words.next().and_then(|w| w.parse::<f32>().ok()).unwrap_or(0.0);
++        match kind {
++            Some("v") => positions.push(Vec3A::new(next(), next(), next())),
++            // OBJ counts v from the bottom of the image, Vulkan from the top
++            Some("vt") => uvs.push([next(), 1.0 - next()]),
++            Some("f") => {
++                let corners: Vec<Corner> = words
++                    .filter_map(|word| {
++                        let mut parts = word.split('/');
++                        let pos = pick(&positions, parts.next())?;
++                        let uv = pick(&uvs, parts.next()).unwrap_or_default();
++                        Some(Corner { pos, uv })
++                    })
++                    .collect();
++                for pair in corners.get(1..).unwrap_or_default().windows(2) {
++                    triangles.push([corners[0], pair[0], pair[1]]);
++                }
++            }
++            _ => {}
++        }
++    }
++    triangles
++}
++
++/// The colour map named by the material file next to the model.
++fn texture_name(mtl: &str) -> Option<&str> {
++    mtl.lines()
++        .find_map(|line| line.trim().strip_prefix("map_Kd "))
++        .map(str::trim)
++}
++
++fn load_model(app: &AppState, pipeline: &Arc<WGfxPipeline<ModelVertex>>, path: &Path) -> anyhow::Result<Model> {
++    let vertices: Vec<ModelVertex> = parse_obj(&std::fs::read_to_string(path)?)
++        .iter()
++        .flatten()
++        .map(|c| ModelVertex { in_xy: [c.pos.x, c.pos.y], in_z: c.pos.z, in_uv: c.uv })
++        .collect();
++    anyhow::ensure!(!vertices.is_empty(), "no faces in model");
++    let mtl = std::fs::read_to_string(path.with_extension("mtl")).unwrap_or_default();
++    let (width, height, pixels) = match texture_name(&mtl) {
++        Some(name) => {
++            let image = image::open(path.with_file_name(name))?.into_rgba8();
++            // no mipmaps here, so shrink large maps to limit shimmering
++            let size = image.width().min(TEXTURE_SIZE);
++            let image = image::imageops::resize(&image, size, size, image::imageops::FilterType::Triangle);
++            (size, size, image.into_raw())
++        }
++        None => (1, 1, vec![160, 160, 160, 255]),
++    };
++
++    let mut cmd_buffer = app
++        .gfx_extras
++        .gfx_pool
++        .create_command_buffer(CommandBufferUsage::OneTimeSubmit)?;
++    let image = cmd_buffer.upload_image(width, height, Format::R8G8B8A8_SRGB, &pixels)?;
++    cmd_buffer.build_and_execute_now()?;
++    let view = app.gfx.create_image_view(image)?;
++
++    Ok(Model {
++        count: vertices.len() as u32,
++        vertices: app.gfx.new_buffer(BufferUsage::VERTEX_BUFFER, &vertices)?,
++        texture: pipeline.uniform_sampler(0, view, app.gfx.texture_filter())?,
++    })
++}
++
++/// Eye space (looking down -Z, Y up) to Vulkan clip space (Y down, depth 0..1).
++fn projection(fov: &xr::Fovf) -> Mat4 {
++    let (left, right) = (fov.angle_left.tan(), fov.angle_right.tan());
++    let (up, down) = (fov.angle_up.tan(), fov.angle_down.tan());
++    let (width, height) = (right - left, up - down);
++    Mat4::from_cols(
++        Vec4::new(2.0 / width, 0.0, 0.0, 0.0),
++        Vec4::new(0.0, -2.0 / height, 0.0, 0.0),
++        Vec4::new((right + left) / width, -(up + down) / height, FAR / (NEAR - FAR), -1.0),
++        Vec4::new(0.0, 0.0, NEAR * FAR / (NEAR - FAR), 0.0),
++    )
++}
++
++fn check(result: sys::Result, what: &str) -> anyhow::Result<()> {
++    anyhow::ensure!(result.into_raw() >= 0, "{what}: {result:?}");
++    Ok(())
++}
++
++unsafe fn load<T: Copy>(instance: &xr::Instance, name: &CStr) -> anyhow::Result<T> {
++    let mut pfn = None;
++    unsafe {
++        check(
++            (instance.entry().fp().get_instance_proc_addr)(instance.as_raw(), name.as_ptr(), &mut pfn),
++            "xrGetInstanceProcAddr",
++        )?;
++        let pfn = pfn.ok_or_else(|| anyhow::anyhow!("{name:?} is not available"))?;
++        Ok(std::mem::transmute_copy(&pfn))
++    }
++}
++
++impl DeviceModels {
++    /// The device list is read once: hot-plugged trackers already have a reserved entry.
++    pub(super) fn new(xr: &XrState, app: &AppState) -> anyhow::Result<Self> {
++        let instance = &xr.instance;
++        let session = xr.session.as_raw();
++        let home = std::env::var("HOME")?;
++        let mut devices: Vec<Device> = Vec::new();
++        let mut loaded: Vec<(&str, Arc<Model>)> = Vec::new();
++        let pipeline = app.gfx.create_pipeline(
++            app.gfx_extras.shaders.get("vert_model").unwrap(), // want panic
++            app.gfx_extras.shaders.get("frag_model").unwrap(), // want panic
++            WPipelineCreateInfo::new(app.gfx.surface_format())
++                .use_topology(PrimitiveTopology::TriangleList)
++                .use_depth(),
++        )?;
++
++        unsafe {
++            let create_list: CreateList = load(instance, c"xrCreateXDevListMNDX")?;
++            let enumerate: Enumerate = load(instance, c"xrEnumerateXDevsMNDX")?;
++            let get_properties: GetProperties = load(instance, c"xrGetXDevPropertiesMNDX")?;
++            let create_space: CreateSpace = load(instance, c"xrCreateXDevSpaceMNDX")?;
++
++            let mut list = 0;
++            let info = CreateListInfo { ty: 1_000_444_002, next: std::ptr::null() };
++            check(create_list(session, &info, &mut list), "xrCreateXDevListMNDX")?;
++
++            let mut ids = [0u64; 64];
++            let mut count = 0;
++            check(
++                enumerate(list, ids.len() as u32, &mut count, ids.as_mut_ptr()),
++                "xrEnumerateXDevsMNDX",
++            )?;
++
++            for &id in &ids[..(count as usize).min(ids.len())] {
++                let info = GetInfo { ty: 1_000_444_003, next: std::ptr::null(), id };
++                let mut props: Properties = std::mem::zeroed();
++                props.ty = 1_000_444_004;
++                check(get_properties(list, &info, &mut props), "xrGetXDevPropertiesMNDX")?;
++
++                let serial = CStr::from_ptr(props.serial.as_ptr()).to_string_lossy();
++                if !serial.starts_with("LHR-") || !bool::from(props.can_create_space) {
++                    continue;
++                }
++                let name = CStr::from_ptr(props.name.as_ptr()).to_string_lossy();
++                let Some((model, model_offset)) = model_for(&name) else {
++                    continue;
++                };
++                let model = if let Some((_, found)) = loaded.iter().find(|(m, _)| *m == model) {
++                    found.clone()
++                } else {
++                    let path = Path::new(&home).join(MODELS_DIR).join(model);
++                    match load_model(app, &pipeline, &path) {
++                        Ok(read) => {
++                            let read = Arc::new(read);
++                            loaded.push((model, read.clone()));
++                            read
++                        }
++                        Err(e) => {
++                            log::warn!("No model for {serial}: {}: {e}", path.display());
++                            continue;
++                        }
++                    }
++                };
++                let info = CreateSpaceInfo {
++                    ty: 1_000_444_005,
++                    next: std::ptr::null(),
++                    list,
++                    id,
++                    offset: xr::Posef::IDENTITY,
++                };
++                let mut space = sys::Space::NULL;
++                check(create_space(session, &info, &mut space), "xrCreateXDevSpaceMNDX")?;
++                log::info!("Device model for {serial} ({name}): {} triangles", model.count / 3);
++                let transforms = || -> anyhow::Result<Transforms> {
++                    let buffer = app
++                        .gfx
++                        .empty_buffer(BufferUsage::TRANSFER_DST | BufferUsage::UNIFORM_BUFFER, 32)?;
++                    let set = pipeline.buffer(1, buffer.clone())?;
++                    Ok(Transforms { buffer, set })
++                };
++                devices.push(Device {
++                    space,
++                    model_offset,
++                    transforms: [transforms()?, transforms()?],
++                    model,
++                    tracked: false,
++                });
++            }
++        }
++        anyhow::ensure!(!devices.is_empty(), "no devices with a model");
++
++        let eyes = (0..2)
++            .map(|_| {
++                let depth = app.gfx.new_image(
++                    EYE_SIZE,
++                    EYE_SIZE,
++                    Format::D32_SFLOAT,
++                    ImageUsage::DEPTH_ATTACHMENT,
++                )?;
++                Ok(Eye {
++                    swapchain: create_swapchain(
++                        xr,
++                        app.gfx.clone(),
++                        [EYE_SIZE, EYE_SIZE],
++                        1,
++                        SwapchainOpts::new(),
++                    )?,
++                    depth: app.gfx.create_image_view(depth)?,
++                    pose: xr::Posef::IDENTITY,
++                    fov: xr::Fovf::default(),
++                })
++            })
++            .collect::<anyhow::Result<Vec<_>>>()?;
++
++        Ok(Self { devices, pipeline, eyes, visible: false })
++    }
++
++    /// Locate the devices and hand this frame's transforms to the GPU.
++    pub(super) fn update(&mut self, xr: &XrState, views: &[xr::View]) -> anyhow::Result<()> {
++        if views.len() < self.eyes.len() {
++            return Ok(());
++        }
++        for (eye, view) in self.eyes.iter_mut().zip(views) {
++            eye.pose = view.pose;
++            eye.fov = view.fov;
++        }
++
++        for device in &mut self.devices {
++            let mut location = sys::SpaceLocation {
++                ty: sys::SpaceLocation::TYPE,
++                next: std::ptr::null_mut(),
++                location_flags: xr::SpaceLocationFlags::EMPTY,
++                pose: xr::Posef::IDENTITY,
++            };
++            unsafe {
++                check(
++                    (xr.instance.fp().locate_space)(
++                        device.space,
++                        xr.stage.as_raw(),
++                        xr.predicted_display_time,
++                        &mut location,
++                    ),
++                    "xrLocateSpace",
++                )?;
++            }
++            let tracked = xr::SpaceLocationFlags::POSITION_TRACKED | xr::SpaceLocationFlags::ORIENTATION_VALID;
++            device.tracked = location.location_flags.contains(tracked);
++            if !device.tracked {
++                continue;
++            }
++            let model = helpers::posef_to_transform(&location.pose) * device.model_offset;
++            for (eye, transforms) in self.eyes.iter().zip(&device.transforms) {
++                let model_to_eye = Mat4::from(helpers::posef_to_transform(&eye.pose).inverse() * model);
++                let mut buffer = transforms.buffer.write()?;
++                buffer[..16].copy_from_slice(&model_to_eye.to_cols_array());
++                buffer[16..32].copy_from_slice(&projection(&eye.fov).to_cols_array());
++            }
++        }
++
++        self.visible = self.devices.iter().any(|d| d.tracked);
++        Ok(())
++    }
++
++    pub(super) fn render(&mut self, app: &AppState, futures: &mut GpuFutures) -> anyhow::Result<()> {
++        if !self.visible {
++            return Ok(());
++        }
++        let size = [EYE_SIZE as f32, EYE_SIZE as f32];
++        for (index, eye) in self.eyes.iter_mut().enumerate() {
++            let target = eye.swapchain.acquire_wait_image()?.views.into_iter().next().unwrap();
++            let mut cmd_buffer = app
++                .gfx_extras
++                .gfx_pool
++                .create_command_buffer(CommandBufferUsage::OneTimeSubmit)?;
++            cmd_buffer.begin_rendering_depth(target, eye.depth.clone(), WGfxClearMode::Clear([0.0; 4]))?;
++            for device in self.devices.iter().filter(|d| d.tracked) {
++                let pass = self.pipeline.create_pass(
++                    size,
++                    [0.0, 0.0],
++                    device.model.vertices.clone(),
++                    0..device.model.count,
++                    0..1,
++                    vec![device.model.texture.clone(), device.transforms[index].set.clone()],
++                    Scissor::new([0, 0], [EYE_SIZE, EYE_SIZE]),
++                )?;
++                cmd_buffer.run_ref(&pass)?;
++            }
++            cmd_buffer.end_rendering()?;
++            futures.execute(cmd_buffer.build()?)?;
++        }
++        Ok(())
++    }
++
++    /// Release the images and describe the layer, if anything was drawn this frame.
++    pub(super) fn present<'a>(
++        &'a mut self,
++    ) -> anyhow::Result<Option<[xr::CompositionLayerProjectionView<'a, xr::Vulkan>; 2]>> {
++        for eye in &mut self.eyes {
++            eye.swapchain.ensure_image_released()?;
++        }
++        if !std::mem::take(&mut self.visible) {
++            return Ok(None);
++        }
++        let view = |eye: &'a Eye| {
++            xr::CompositionLayerProjectionView::new()
++                .pose(eye.pose)
++                .fov(eye.fov)
++                .sub_image(eye.swapchain.get_subimage(0))
++        };
++        Ok(Some([view(&self.eyes[0]), view(&self.eyes[1])]))
++    }
++}
++
++pub(super) fn layer<'a>(
++    xr: &'a XrState,
++    views: &'a [xr::CompositionLayerProjectionView<'a, xr::Vulkan>; 2],
++) -> CompositionLayer<'a> {
++    CompositionLayer::Projection(
++        xr::CompositionLayerProjection::new()
++            .layer_flags(xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA)
++            .space(&xr.stage)
++            .views(views),
++    )
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn obj_projection_and_grip_offset() {
++        let quad = parse_obj("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0.25 0.25\nf 1/1/1 2 3 -1\n");
++        assert_eq!(quad.len(), 2);
++        assert_eq!(quad[1][2].pos, Vec3A::new(0.0, 1.0, 0.0));
++        assert_eq!(quad[0][0].uv, [0.25, 0.75]);
++        assert_eq!(texture_name("newmtl a\nmap_Kd a_diff.png\n"), Some("a_diff.png"));
++
++        let fov = xr::Fovf { angle_left: -0.7, angle_right: 0.7, angle_up: 0.7, angle_down: -0.7 };
++        let clip = |p: Vec3| {
++            let c = projection(&fov) * p.extend(1.0);
++            c.truncate() / c.w
++        };
++        let centre = clip(Vec3::new(0.0, 0.0, -1.0));
++        assert!(centre.x.abs() < 1e-6 && centre.y.abs() < 1e-6);
++        assert!(clip(Vec3::new(0.0, 0.5, -1.0)).y < 0.0, "up is towards the top row");
++        assert!(clip(Vec3::new(0.0, 0.0, -NEAR)).z.abs() < 1e-6);
++        assert!(clip(Vec3::new(0.0, 0.0, -0.5)).z < clip(Vec3::new(0.0, 0.0, -2.0)).z, "nearer wins");
++
++        let (left, right) = (index_grip_offset(false), index_grip_offset(true));
++        assert_eq!(left.translation, right.translation);
++        assert!(model_for("Valve Knuckles Right").is_some() && model_for("Valve Index").is_none());
++        assert!(model_for("Lighthouse tracker LHR-0").is_some());
++    }
++}
+--- a/wayvr/src/backend/openxr/helpers.rs
++++ b/wayvr/src/backend/openxr/helpers.rs
+@@ -102,6 +102,11 @@
+         log::warn!("Missing XR_MNDX_composition_layer_alpha_blend_system_ui extension.");
+     }
+ 
++    let xr_extension = super::devices::EXTENSION.to_vec();
++    if available_extensions.other.contains(&xr_extension) {
++        enabled_extensions.other.push(xr_extension);
++    }
++
+     let xr_extension = b"XR_MNDX_system_buttons\0".to_vec();
+     if available_extensions.other.contains(&xr_extension) {
+         enabled_extensions.other.push(xr_extension);
+--- a/wayvr/src/backend/openxr/mod.rs
++++ b/wayvr/src/backend/openxr/mod.rs
+@@ -1,3 +1,4 @@
++use crate::{overlays::dashboard::DASH_NAME, windowing::OverlaySelector};
+ use std::{
+     collections::VecDeque,
+     ops::Add,
+@@ -47,6 +48,7 @@
+ pub mod monado_state;
+ mod overlay;
+ mod playspace;
++mod devices;
+ mod skybox;
+ mod swapchain;
+ 
+@@ -155,6 +157,9 @@
+ 
+     let mut skybox: Option<Skybox> = None;
+ 
++    // Created the first time the setting is on; `Err` after a failure so it is not retried.
++    let mut device_models: Option<Result<devices::DeviceModels, ()>> = None;
++
+     let pointer_lines = [
+         lines.allocate(&xr_state, &app)?,
+         lines.allocate(&xr_state, &app)?,
+@@ -392,6 +397,24 @@
+             );
+         }
+ 
++        // Without a game, always; in game, only while WayVR or its dashboard is open.
++        let wayvr_open = overlays.get_current_set().is_some()
++            || overlays
++                .mut_by_selector(&OverlaySelector::Name(DASH_NAME.into()))
++                .is_some_and(|d| d.config.is_active());
++        if app.session.config.enable_device_models && (!main_session_visible || wayvr_open) {
++            let models = device_models.get_or_insert_with(|| {
++                devices::DeviceModels::new(&xr_state, &app)
++                    .map_err(|e| log::warn!("Device models unavailable: {e}"))
++            });
++            if let Ok(inner) = models
++                && let Err(e) = inner.update(&xr_state, &views)
++            {
++                log::warn!("Device models stopped: {e}");
++                *models = Err(());
++            }
++        }
++
+         app.hid_provider.inner.commit();
+ 
+         let watch = overlays.mut_by_id(watch_id).unwrap(); // want panic
+@@ -468,6 +491,9 @@
+         }
+ 
+         lines.render(&app, &mut futures)?;
++        if let Some(Ok(models)) = device_models.as_mut() {
++            models.render(&app, &mut futures)?;
++        }
+         futures.wait()?;
+         // End rendering
+ 
+@@ -476,6 +502,11 @@
+         }
+ 
+         // Layer composition
++        // declared before `layers`, which borrows it
++        let model_views = match device_models.as_mut() {
++            Some(Ok(models)) => models.present()?,
++            _ => None,
++        };
+         let mut layers = vec![];
+         if !main_session_visible && let Some(skybox) = skybox.as_mut() {
+             for (idx, layer) in skybox.present(&xr_state, &app)?.into_iter().enumerate() {
+@@ -501,6 +532,11 @@
+             }
+         }
+ 
++        if let Some(views) = model_views.as_ref() {
++            // above the panels, below the pointer lines
++            layers.push((0.001, devices::layer(&xr_state, views)));
++        }
++
+         for layer in lines.present(&xr_state)? {
+             layers.push((0.0, layer));
+         }
+@@ -515,6 +551,7 @@
+                 CompositionLayer::Quad(ref l) => l as &xr::CompositionLayerBase<xr::Vulkan>,
+                 CompositionLayer::Cylinder(ref l) => l as &xr::CompositionLayerBase<xr::Vulkan>,
+                 CompositionLayer::Equirect2(ref l) => l as &xr::CompositionLayerBase<xr::Vulkan>,
++                CompositionLayer::Projection(ref l) => l as &xr::CompositionLayerBase<xr::Vulkan>,
+             })
+             .collect::<Vec<_>>();
+ 
+@@ -603,6 +640,7 @@
+ pub(super) enum CompositionLayer<'a> {
+     Quad(xr::CompositionLayerQuad<'a, xr::Vulkan>),
+     Cylinder(xr::CompositionLayerCylinderKHR<'a, xr::Vulkan>),
++    Projection(xr::CompositionLayerProjection<'a, xr::Vulkan>),
+     Equirect2(xr::CompositionLayerEquirect2KHR<'a, xr::Vulkan>),
+ }
+ 
+--- a/wayvr/src/config.rs
++++ b/wayvr/src/config.rs
+@@ -118,6 +118,7 @@
+     pub upright_screen_fix: bool,
+     pub double_cursor_fix: bool,
+     pub enable_watch: bool,
++    pub enable_device_models: bool,
+     pub sets_on_watch: bool,
+     pub show_grab_help: bool,
+     pub allow_sliding: bool,
+@@ -199,6 +200,7 @@
+         upright_screen_fix: config.upright_screen_fix,
+         double_cursor_fix: config.double_cursor_fix,
+         enable_watch: config.enable_watch,
++        enable_device_models: config.enable_device_models,
+         sets_on_watch: config.sets_on_watch,
+         show_grab_help: config.show_grab_help,
+         allow_sliding: config.allow_sliding,
+--- a/wayvr/src/graphics/mod.rs
++++ b/wayvr/src/graphics/mod.rs
+@@ -10,7 +10,7 @@
+ use wlx_capture::DrmFormat;
+ 
+ use crate::shaders::{
+-    frag_color, frag_grid, frag_screen, frag_simple, frag_sky, frag_srgb, frag_wayland, vert_quad,
++    frag_color, frag_grid, frag_model, frag_screen, frag_simple, frag_sky, frag_srgb, frag_wayland, vert_model, vert_quad,
+ };
+ 
+ use dmabuf::get_drm_formats;
+@@ -29,6 +29,8 @@
+         let mut shaders = HashMap::new();
+         shaders.insert("vert_quad", vert_quad::load(gfx)?);
+         shaders.insert("frag_color", frag_color::load(gfx)?);
++        shaders.insert("vert_model", vert_model::load(gfx)?);
++        shaders.insert("frag_model", frag_model::load(gfx)?);
+         shaders.insert("frag_srgb", frag_srgb::load(gfx)?);
+         shaders.insert("frag_sky", frag_sky::load(gfx)?);
+         shaders.insert("frag_grid", frag_grid::load(gfx)?);
+--- /dev/null
++++ b/wayvr/src/shaders/model.frag
+@@ -0,0 +1,15 @@
++#version 310 es
++precision highp float;
++
++layout (location = 0) in vec2 in_uv;
++layout (location = 1) in vec3 in_eye_pos;
++layout (location = 0) out vec4 out_color;
++
++layout (set = 0, binding = 0) uniform sampler2D in_texture;
++
++void main() {
++    // flat shading, lit from the viewer
++    vec3 normal = normalize(cross(dFdx(in_eye_pos), dFdy(in_eye_pos)));
++    float facing = abs(dot(normal, normalize(-in_eye_pos)));
++    out_color = vec4(texture(in_texture, in_uv).rgb * (0.9 + 1.5 * facing), 1.0);
++}
+--- /dev/null
++++ b/wayvr/src/shaders/model.vert
+@@ -0,0 +1,20 @@
++#version 310 es
++precision highp float;
++
++layout (location = 0) in vec2 in_xy;
++layout (location = 1) in float in_z;
++layout (location = 2) in vec2 in_uv;
++layout (location = 0) out vec2 out_uv;
++layout (location = 1) out vec3 out_eye_pos;
++
++layout (set = 1, binding = 0) uniform Transforms {
++    mat4 model_to_eye;
++    mat4 projection;
++};
++
++void main() {
++    vec4 eye_pos = model_to_eye * vec4(in_xy, in_z, 1.0);
++    out_uv = in_uv;
++    out_eye_pos = eye_pos.xyz;
++    gl_Position = projection * eye_pos;
++}
+--- a/wayvr/src/shaders/mod.rs
++++ b/wayvr/src/shaders/mod.rs
+@@ -42,6 +42,42 @@
+     }
+ }
+ 
++pub mod vert_model {
++    use super::{Arc, DescriptorBinding, DescriptorType, ShaderModule, ShaderStage, WGfx};
++
++    pub fn load(gfx: &WGfx) -> anyhow::Result<Arc<ShaderModule>> {
++        super::load(
++            gfx,
++            include_bytes!(concat!(env!("OUT_DIR"), "/model.vert.spv")),
++            ShaderStage::Vertex,
++            &[DescriptorBinding::new(
++                1,
++                0,
++                DescriptorType::UniformBuffer,
++                ShaderStage::Vertex,
++            )],
++        )
++    }
++}
++
++pub mod frag_model {
++    use super::{Arc, DescriptorBinding, DescriptorType, ShaderModule, ShaderStage, WGfx};
++
++    pub fn load(gfx: &WGfx) -> anyhow::Result<Arc<ShaderModule>> {
++        super::load(
++            gfx,
++            include_bytes!(concat!(env!("OUT_DIR"), "/model.frag.spv")),
++            ShaderStage::Fragment,
++            &[DescriptorBinding::new(
++                0,
++                0,
++                DescriptorType::CombinedImageSampler,
++                ShaderStage::Fragment,
++            )],
++        )
++    }
++}
++
+ pub mod frag_grid {
+     use super::{Arc, ShaderModule, ShaderStage, WGfx};
+ 
+--- a/wgui/src/gfx/cmd.rs
++++ b/wgui/src/gfx/cmd.rs
+@@ -167,6 +167,23 @@
+ 		Ok(())
+ 	}
+ 
++	pub fn begin_rendering_depth(
++		&mut self,
++		render_target: Arc<ImageView>,
++		depth: Arc<ImageView>,
++		clear_mode: WGfxClearMode,
++	) -> anyhow::Result<()> {
++		self.raw.begin_rendering_depth(
++			&render_target.raw,
++			&depth.raw,
++			render_target.extent(),
++			clear_mode.raw(),
++		);
++		self.keepalive.push(Box::new(render_target));
++		self.keepalive.push(Box::new(depth));
++		Ok(())
++	}
++
+ 	pub fn run_ref<V: Vertex>(&mut self, pass: &WGfxPass<V>) -> anyhow::Result<()> {
+ 		self.raw.draw(
+ 			&pass.pipeline.raw,
+--- a/wgui/src/gfx/pipeline.rs
++++ b/wgui/src/gfx/pipeline.rs
+@@ -79,6 +79,7 @@
+ 			vertex_attributes: V::attributes(),
+ 			descriptor_bindings,
+ 			updatable_sets: info.updatable_sets,
++			depth: info.depth,
+ 		};
+ 		let raw = graphics.raw.create_pipeline(&vert.raw, &frag.raw, &spec)?;
+ 		Ok(Self {
+@@ -159,6 +160,7 @@
+ 	pub(super) topology: PrimitiveTopology,
+ 	pub(super) instanced: bool,
+ 	pub(super) updatable_sets: Vec<usize>,
++	pub(super) depth: bool,
+ }
+ 
+ impl WPipelineCreateInfo {
+@@ -169,9 +171,17 @@
+ 			topology: PrimitiveTopology::TriangleStrip,
+ 			instanced: false,
+ 			updatable_sets: Vec::new(),
++			depth: false,
+ 		}
+ 	}
+ 
++	/// Depth test and write; draw inside `begin_rendering_depth`.
++	#[must_use]
++	pub const fn use_depth(mut self) -> Self {
++		self.depth = true;
++		self
++	}
++
+ 	#[must_use]
+ 	pub const fn use_blend(mut self, blend: AttachmentBlend) -> Self {
+ 		self.blend = Some(blend);
+--- a/wgui/src/gfx/raw.rs
++++ b/wgui/src/gfx/raw.rs
+@@ -1353,7 +1353,11 @@
+ 				a: vk::ComponentSwizzle::IDENTITY,
+ 			})
+ 			.subresource_range(vk::ImageSubresourceRange {
+-				aspect_mask: vk::ImageAspectFlags::COLOR,
++				aspect_mask: if matches!(format, Format::D32_SFLOAT) {
++					vk::ImageAspectFlags::DEPTH
++				} else {
++					vk::ImageAspectFlags::COLOR
++				},
+ 				base_mip_level: info.base_mip_level,
+ 				level_count: info.mip_level_count,
+ 				base_array_layer: info.base_array_layer,
+@@ -1489,6 +1493,13 @@
+ 		let dynamic_state = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+ 		let color_formats = [format_to_vk(spec.format)];
+ 		let mut rendering = vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&color_formats);
++		if spec.depth {
++			rendering = rendering.depth_attachment_format(vk::Format::D32_SFLOAT);
++		}
++		let depth_state = vk::PipelineDepthStencilStateCreateInfo::default()
++			.depth_test_enable(spec.depth)
++			.depth_write_enable(spec.depth)
++			.depth_compare_op(vk::CompareOp::LESS);
+ 		let pipeline_info = vk::GraphicsPipelineCreateInfo::default()
+ 			.stages(&stages)
+ 			.vertex_input_state(&vertex_input)
+@@ -1496,6 +1507,7 @@
+ 			.viewport_state(&viewport_state)
+ 			.rasterization_state(&rasterization)
+ 			.multisample_state(&multisample)
++			.depth_stencil_state(&depth_state)
+ 			.color_blend_state(&color_blend)
+ 			.dynamic_state(&dynamic_state)
+ 			.layout(layout)
+@@ -2154,6 +2166,8 @@
+ 	pub(super) vertex_attributes: Vec<VertexAttribute>,
+ 	pub(super) descriptor_bindings: Vec<DescriptorBinding>,
+ 	pub(super) updatable_sets: Vec<usize>,
++	/// depth test and write against a `D32_SFLOAT` attachment
++	pub(super) depth: bool,
+ }
+ 
+ pub(super) struct RawCommandPool {
+@@ -2240,6 +2254,7 @@
+ 	image: Arc<RawImage>,
+ 	image_view: vk::ImageView,
+ 	extent: [u32; 3],
++	depth: Option<(Arc<RawImage>, vk::ImageView)>,
+ }
+ 
+ struct RawExternalImageState {
+@@ -2422,15 +2437,70 @@
+ 	pub(super) fn begin_rendering(&mut self, view: &RawImageView, extent: [u32; 3], clear: RawClearMode) {
+ 		debug_assert!(self.active_rendering.is_none());
+ 		self.transition_image(&view.image, ImageLayout::ColorAttachment);
+-		self.begin_rendering_inner(view.handle, extent, clear);
++		self.begin_rendering_inner(view.handle, None, extent, clear);
++		self.active_rendering = Some(RawRenderingState {
++			image: view.image.clone(),
++			image_view: view.handle,
++			extent,
++			depth: None,
++		});
++	}
++
++	/// Like `begin_rendering`, with a depth attachment that starts cleared. Its contents are not kept.
++	pub(super) fn begin_rendering_depth(
++		&mut self,
++		view: &RawImageView,
++		depth: &RawImageView,
++		extent: [u32; 3],
++		clear: RawClearMode,
++	) {
++		debug_assert!(self.active_rendering.is_none());
++		self.transition_image(&view.image, ImageLayout::ColorAttachment);
++		let barrier = [vk::ImageMemoryBarrier::default()
++			.src_access_mask(vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE)
++			.dst_access_mask(
++				vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
++			)
++			.old_layout(vk::ImageLayout::UNDEFINED)
++			.new_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
++			.src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
++			.dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
++			.image(depth.image.handle)
++			.subresource_range(vk::ImageSubresourceRange {
++				aspect_mask: vk::ImageAspectFlags::DEPTH,
++				base_mip_level: 0,
++				level_count: 1,
++				base_array_layer: 0,
++				layer_count: 1,
++			})];
++		let tests = vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS;
++		unsafe {
++			self.context.device.cmd_pipeline_barrier(
++				self.handle,
++				tests,
++				tests,
++				vk::DependencyFlags::empty(),
++				&[],
++				&[],
++				&barrier,
++			);
++		}
++		self.begin_rendering_inner(view.handle, Some(depth.handle), extent, clear);
+ 		self.active_rendering = Some(RawRenderingState {
+ 			image: view.image.clone(),
+ 			image_view: view.handle,
+ 			extent,
++			depth: Some((depth.image.clone(), depth.handle)),
+ 		});
+ 	}
+ 
+-	fn begin_rendering_inner(&mut self, image_view: vk::ImageView, extent: [u32; 3], clear: RawClearMode) {
++	fn begin_rendering_inner(
++		&mut self,
++		image_view: vk::ImageView,
++		depth_view: Option<vk::ImageView>,
++		extent: [u32; 3],
++		clear: RawClearMode,
++	) {
+ 		let (load_op, clear_value) = match clear {
+ 			RawClearMode::Keep => (vk::AttachmentLoadOp::LOAD, vk::ClearValue::default()),
+ 			RawClearMode::DontCare => (vk::AttachmentLoadOp::DONT_CARE, vk::ClearValue::default()),
+@@ -2447,7 +2517,22 @@
+ 			.load_op(load_op)
+ 			.store_op(vk::AttachmentStoreOp::STORE)
+ 			.clear_value(clear_value)];
+-		let rendering_info = vk::RenderingInfo::default()
++		// resumed after a layout transition (`Keep`): the depth values so far are still needed
++		let depth_attachment = depth_view.map(|view| {
++			vk::RenderingAttachmentInfo::default()
++				.image_view(view)
++				.image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
++				.load_op(if matches!(clear, RawClearMode::Keep) {
++					vk::AttachmentLoadOp::LOAD
++				} else {
++					vk::AttachmentLoadOp::CLEAR
++				})
++				.store_op(vk::AttachmentStoreOp::STORE)
++				.clear_value(vk::ClearValue {
++					depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 },
++				})
++		});
++		let mut rendering_info = vk::RenderingInfo::default()
+ 			.render_area(vk::Rect2D {
+ 				offset: vk::Offset2D { x: 0, y: 0 },
+ 				extent: vk::Extent2D {
+@@ -2457,6 +2542,9 @@
+ 			})
+ 			.layer_count(1)
+ 			.color_attachments(&color_attachments);
++		if let Some(depth_attachment) = depth_attachment.as_ref() {
++			rendering_info = rendering_info.depth_attachment(depth_attachment);
++		}
+ 		unsafe { self.context.device.cmd_begin_rendering(self.handle, &rendering_info) };
+ 	}
+ 
+@@ -2499,7 +2587,8 @@
+ 		}
+ 
+ 		if let Some(rendering) = rendering {
+-			self.begin_rendering_inner(rendering.image_view, rendering.extent, RawClearMode::Keep);
++			let depth = rendering.depth.as_ref().map(|(_, view)| *view);
++			self.begin_rendering_inner(rendering.image_view, depth, rendering.extent, RawClearMode::Keep);
+ 			self.active_rendering = Some(rendering);
+ 		}
+ 
+@@ -3022,6 +3111,7 @@
+ 		Format::A2B10G10R10_UNORM_PACK32 => vk::Format::A2B10G10R10_UNORM_PACK32,
+ 		Format::R16G16B16A16_SFLOAT => vk::Format::R16G16B16A16_SFLOAT,
+ 		Format::R32G32B32A32_SFLOAT => vk::Format::R32G32B32A32_SFLOAT,
++		Format::D32_SFLOAT => vk::Format::D32_SFLOAT,
+ 		Format::BC1_RGBA_UNORM_BLOCK => vk::Format::BC1_RGBA_UNORM_BLOCK,
+ 		Format::BC1_RGBA_SRGB_BLOCK => vk::Format::BC1_RGBA_SRGB_BLOCK,
+ 		Format::BC2_UNORM_BLOCK => vk::Format::BC2_UNORM_BLOCK,
+@@ -3106,6 +3196,9 @@
+ 	if usage.contains(ImageUsage::COLOR_ATTACHMENT) {
+ 		out |= vk::ImageUsageFlags::COLOR_ATTACHMENT;
+ 	}
++	if usage.contains(ImageUsage::DEPTH_ATTACHMENT) {
++		out |= vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT;
++	}
+ 	out
+ }
+ 
+--- a/wgui/src/gfx/types.rs
++++ b/wgui/src/gfx/types.rs
+@@ -16,6 +16,7 @@
+ 	A2B10G10R10_UNORM_PACK32,
+ 	R16G16B16A16_SFLOAT,
+ 	R32G32B32A32_SFLOAT,
++	D32_SFLOAT,
+ 	BC1_RGBA_UNORM_BLOCK,
+ 	BC1_RGBA_SRGB_BLOCK,
+ 	BC2_UNORM_BLOCK,
+@@ -74,6 +75,7 @@
+ 	pub const TRANSFER_DST: Self = Self(1 << 1);
+ 	pub const SAMPLED: Self = Self(1 << 2);
+ 	pub const COLOR_ATTACHMENT: Self = Self(1 << 3);
++	pub const DEPTH_ATTACHMENT: Self = Self(1 << 4);
+ 
+ 	pub const fn empty() -> Self {
+ 		Self(0)
+--- a/wlx-common/src/config.rs
++++ b/wlx-common/src/config.rs
+@@ -412,6 +412,10 @@
+ 	#[serde(default = "def_true")]
+ 	pub enable_watch: bool,
+ 
++	/// 3D models of Lighthouse devices (controllers, trackers) where they are
++	#[serde(default)]
++	pub enable_device_models: bool,
++
+ 	#[serde(default = "def_true")]
+ 	pub sets_on_watch: bool,
+ 
+@@ -627,6 +631,7 @@
+ 	DefaultPositioning,
+ 	DoubleCursorFix,
+ 	EnableWatch,
++	EnableDeviceModels,
+ 	FocusFollowsMouseMode,
+ 	GridOpacity,
+ 	HandsfreeAltTab,
+@@ -687,6 +692,7 @@
+ 			Self::Clock12h => SettingVarRef::Bool(&mut config.clock_12h),
+ 			Self::DoubleCursorFix => SettingVarRef::Bool(&mut config.double_cursor_fix),
+ 			Self::EnableWatch => SettingVarRef::Bool(&mut config.enable_watch),
++			Self::EnableDeviceModels => SettingVarRef::Bool(&mut config.enable_device_models),
+ 			Self::FocusFollowsMouseMode => SettingVarRef::Bool(&mut config.focus_follows_mouse_mode),
+ 			Self::ShowGrabHelp => SettingVarRef::Bool(&mut config.show_grab_help),
+ 			Self::InvertScrollDirectionX => SettingVarRef::Bool(&mut config.invert_scroll_direction_x),
