@@ -2,6 +2,12 @@
 
 A frame timing panel for [WayVR](https://github.com/wlx-team/wayvr)'s wrist watch, like fpsVR on SteamVR: per-frame CPU and GPU frame time graphs for the VR game you're in, FPS, temperatures, load and memory, plus how long you've been in the game (and, in VRChat, in the current world) under the clock. Everything can be changed live in WayVR's **Settings → FPS stats**.
 
+> [!IMPORTANT]
+> **This only works with this fork.** The game name, FPS, frame times and graphs come from `wivrn-server` from WiVRn-QPro-OSC, **v26.9-qpro.3 or later** ([Part 1](../../README.md#part-1-wivrn-qpro-osc-face-tracking-to-vrchat-and-resonite)). Stock WiVRn (and other forks) don't share frame times, so with them the panel only shows the hardware stats (temperatures, load, memory), FPS and frame times stay `--`, and the clock says `No VR game`.
+
+> [!NOTE]
+> **Tested on real hardware.** I (SeventhVoid) have tested the stats panel myself on my own hardware: a Quest Pro, running VRChat, with an AMD RX 9070 XT on CachyOS.
+
 <p align="center">
   <img src="watch.png" alt="WayVR watch with the stats panel" width="380">
   <img src="watch-hidden.png" alt="The same watch with the stats hidden" width="380">
@@ -138,6 +144,8 @@ tar xf wayvr-watch-stats.tar.gz
 From a clone of the repository, run `./install.sh` in this folder instead.
 
 It copies `wayvr-stats` to `~/.local/bin`, the systemd user units and the icons into `~/.config`, and turns on `wayvr-stats.path`. The stats then start by themselves whenever WayVR starts, however it is launched, and follow WayVR across restarts and crashes (the service also restarts the script if it fails).
+
+If WayVR is running, the installer restarts it (with the same options it was started with), so the new watch and the stats show straight away. If it isn't running, they show the next time you start WayVR. With `keep` it leaves WayVR alone, since the add-ons still have to go into your watch first.
 
 ### 2. The watch
 

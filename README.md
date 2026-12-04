@@ -1,4 +1,4 @@
-<h1 align="center"> WiVRn-QPro-OSC </h1>
+<p align="center"><img src="images/fork/header.jpg" alt="WiVRn-QPro-OSC: Quest Pro face tracking, straight to VRChat and Resonite"></p>
 
 <p align="center"><b>A fork of <a href="https://github.com/WiVRn/WiVRn">WiVRn</a> that sends Quest Pro face, eye, tongue and camera pupil tracking straight to VRChat and Resonite over OSC.</b></p>
 
@@ -304,6 +304,12 @@ The Flatpak is not supported.
 
 FPS, frame time graphs, temperatures, load and memory on the [WayVR](https://github.com/wlx-team/wayvr) wrist watch, like fpsVR on SteamVR. Separate from Part 1: it only reads the frame times Part 1 publishes, and you can skip it entirely. Full details (what each number means, settings, NVIDIA support, troubleshooting): [contrib/wayvr-fpsvr](contrib/wayvr-fpsvr).
 
+> [!IMPORTANT]
+> **This only works with this fork.** The game name, FPS, frame times and graphs come from `wivrn-server` from WiVRn-QPro-OSC, **v26.9-qpro.3 or later** ([Part 1](#part-1-wivrn-qpro-osc-face-tracking-to-vrchat-and-resonite)). Stock WiVRn (and other forks) don't share frame times, so with them the panel only shows the hardware stats (temperatures, load, memory), FPS and frame times stay `--`, and the clock says `No VR game`.
+
+> [!NOTE]
+> **Tested on real hardware.** I (SeventhVoid) have tested the stats panel myself on my own hardware: a Quest Pro, running VRChat, with an AMD RX 9070 XT on CachyOS.
+
 ### Step 1: the patched WayVR
 
 Optional: the stats and graphs also work with your distribution's WayVR. The patched WayVR 26.8.0 adds **Settings → FPS stats** and fixes a WayVR crash when a screen share connects. To use it, install it instead of your distribution's WayVR.
@@ -381,7 +387,7 @@ This replaces your WayVR watch with one that has the stats (your old watch is ba
 
 ### Step 3: start it
 
-Restart WayVR (`wayvr --replace`, or close and start it). The stats start by themselves with WayVR from now on. Change what they show in WayVR's **Settings → FPS stats**; turn them off in the WiVRn dashboard → **Settings** → **fpsVR-style stats on the WayVR watch** (or `"wayvr-stats": false` in `~/.config/wivrn/config.json`).
+Nothing to do: if WayVR was running, the installer restarted it so the watch shows straight away; if not, it shows the next time you start WayVR. (With `keep`, restart WayVR yourself once the stats are in your watch: `wayvr --replace`, or close and start it.) The stats start by themselves with WayVR from now on. Change what they show in WayVR's **Settings → FPS stats**; turn them off in the WiVRn dashboard → **Settings** → **fpsVR-style stats on the WayVR watch** (or `"wayvr-stats": false` in `~/.config/wivrn/config.json`).
 
 ## Credits and licenses
 
