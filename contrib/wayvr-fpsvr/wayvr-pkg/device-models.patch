@@ -9,6 +9,17 @@
  		"SETS_ON_WATCH": "Sets auf Handgelenk-Uhr",
  		"SKYBOX": "Skymap",
  		"SKYMAP_ALREADY_DOWNLOADED": "Diese Skymap ist bereits heruntergeladen. Wähle eine Aktion aus.",
+--- a/dash-frontend/assets/lang/en.csv
++++ b/dash-frontend/assets/lang/en.csv
+@@ -228,6 +228,8 @@
+ APP_SETTINGS.SNAP_ANGLE_DEG,Window pitch & roll snap angle,Slider in Settings > Features tab. Sets the angle (in degrees) at which grabbed windows snap on pitch and roll axes.
+ APP_SETTINGS.SNAP_ANGLE_DEG_HELP,Grabbed windows snap to this angle on pitch and roll axis.,Tooltip for the snap angle setting.
+ APP_SETTINGS.ENABLE_WATCH,Enable watch,"Checkbox in Settings > Look & Feel tab. Enables the wrist watch UI element. ""Watch"" was previously translated as ""${DEFINITIONS.WATCH}""."
++APP_SETTINGS.DEVICE_MODELS,Device models (beta),Heading of a group in Settings > Overlays.
++APP_SETTINGS.ENABLE_DEVICE_MODELS,Show controller and tracker models,Checkbox that draws 3D models of VR controllers and trackers where they are.
+ APP_SETTINGS.SETS_ON_WATCH,Sets on watch,"Checkbox in Settings > Look & Feel tab. Shows overlay sets on the wrist watch display. ""Watch"" was previously translated as ""${DEFINITIONS.WATCH}"". ""Set"" was previously translated as ""${DEFINITIONS.SET}""."
+ APP_SETTINGS.SKYBOX,Skymap,"Category header in Settings > Skymap tab. Groups skymap-related settings. ""Skymap"" was previously translated as ""${DEFINITIONS.SKYMAP}""."
+ APP_SETTINGS.SKYMAP_ALREADY_DOWNLOADED,This skymap is already downloaded. Select desired action.,"Message shown in a dialog when attempting to download a skymap that is already present locally. ""Skymap"" was previously translated as ""${DEFINITIONS.SKYMAP}""."
 --- a/dash-frontend/assets/lang/en.json
 +++ b/dash-frontend/assets/lang/en.json
 @@ -233,6 +233,8 @@
@@ -124,7 +135,7 @@
      ("simple.frag", ShaderKind::Fragment),
 --- /dev/null
 +++ b/wayvr/src/backend/openxr/devices.rs
-@@ -0,0 +1,529 @@
+@@ -0,0 +1,546 @@
 +//! Draws `SteamVR`'s model of each tracked device where it is, using `XR_MNDX_xdev_space`
 +//! (Monado/WiVRn). The models are read from the user's own `SteamVR` install.
 +
@@ -383,6 +394,15 @@
 +    )
 +}
 +
++/// A waking or reconnecting headset reports views without a pose. Submitting one in a layer
++/// fails `xrEndFrame` with `ERROR_POSE_INVALID`, which ends `WayVR`.
++fn has_pose(view: &xr::View) -> bool {
++    let q = view.pose.orientation;
++    let p = view.pose.position;
++    (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1.0).abs() < 0.01
++        && [p.x, p.y, p.z].iter().all(|v| v.is_finite())
++}
++
 +fn check(result: sys::Result, what: &str) -> anyhow::Result<()> {
 +    anyhow::ensure!(result.into_raw() >= 0, "{what}: {result:?}");
 +    Ok(())
@@ -519,7 +539,7 @@
 +
 +    /// Locate the devices and hand this frame's transforms to the GPU.
 +    pub(super) fn update(&mut self, xr: &XrState, views: &[xr::View]) -> anyhow::Result<()> {
-+        if views.len() < self.eyes.len() {
++        if views.len() < self.eyes.len() || !views.iter().all(has_pose) {
 +            return Ok(());
 +        }
 +        for (eye, view) in self.eyes.iter_mut().zip(views) {
@@ -631,6 +651,14 @@
 +
 +    #[test]
 +    fn obj_projection_and_grip_offset() {
++        let mut view = xr::View::default();
++        view.pose.orientation = xr::Quaternionf { x: 0.0, y: 0.0, z: 0.0, w: 0.0 };
++        assert!(!has_pose(&view), "empty view");
++        view.pose = xr::Posef::IDENTITY;
++        assert!(has_pose(&view));
++        view.pose.position.x = f32::NAN;
++        assert!(!has_pose(&view));
++
 +        let quad = parse_obj("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0.25 0.25\nf 1/1/1 2 3 -1\n");
 +        assert_eq!(quad.len(), 2);
 +        assert_eq!(quad[1][2].pos, Vec3A::new(0.0, 1.0, 0.0));
@@ -1190,14 +1218,3 @@
  			Self::FocusFollowsMouseMode => SettingVarRef::Bool(&mut config.focus_follows_mouse_mode),
  			Self::ShowGrabHelp => SettingVarRef::Bool(&mut config.show_grab_help),
  			Self::InvertScrollDirectionX => SettingVarRef::Bool(&mut config.invert_scroll_direction_x),
---- a/dash-frontend/assets/lang/en.csv
-+++ b/dash-frontend/assets/lang/en.csv
-@@ -228,6 +228,8 @@
- APP_SETTINGS.SNAP_ANGLE_DEG,Window pitch & roll snap angle,Slider in Settings > Features tab. Sets the angle (in degrees) at which grabbed windows snap on pitch and roll axes.
- APP_SETTINGS.SNAP_ANGLE_DEG_HELP,Grabbed windows snap to this angle on pitch and roll axis.,Tooltip for the snap angle setting.
- APP_SETTINGS.ENABLE_WATCH,Enable watch,"Checkbox in Settings > Look & Feel tab. Enables the wrist watch UI element. ""Watch"" was previously translated as ""${DEFINITIONS.WATCH}""."
-+APP_SETTINGS.DEVICE_MODELS,Device models (beta),Heading of a group in Settings > Overlays.
-+APP_SETTINGS.ENABLE_DEVICE_MODELS,Show controller and tracker models,Checkbox that draws 3D models of VR controllers and trackers where they are.
- APP_SETTINGS.SETS_ON_WATCH,Sets on watch,"Checkbox in Settings > Look & Feel tab. Shows overlay sets on the wrist watch display. ""Watch"" was previously translated as ""${DEFINITIONS.WATCH}"". ""Set"" was previously translated as ""${DEFINITIONS.SET}""."
- APP_SETTINGS.SKYBOX,Skymap,"Category header in Settings > Skymap tab. Groups skymap-related settings. ""Skymap"" was previously translated as ""${DEFINITIONS.SKYMAP}""."
- APP_SETTINGS.SKYMAP_ALREADY_DOWNLOADED,This skymap is already downloaded. Select desired action.,"Message shown in a dialog when attempting to download a skymap that is already present locally. ""Skymap"" was previously translated as ""${DEFINITIONS.SKYMAP}""."
