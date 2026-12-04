@@ -69,11 +69,16 @@ struct pipewire_device : public audio_device
 	        .state_changed = &pipewire_device::mic_state_changed,
 	        .process = &pipewire_device::mic_process,
 	};
+	// microphone packets from the headset, to notice when it stopped recording
+	std::atomic<uint32_t> mic_packets{0};
+	uint32_t mic_packets_seen = 0;
+	bool mic_silent = false;
 	std::jthread thread;
 
 	static void speaker_process(void * self_v);
 	static void mic_process(void * self_v);
 	static void mic_state_changed(void * self_v, pw_stream_state old, pw_stream_state state, const char * error);
+	static void mic_watchdog(void * self_v, uint64_t expirations);
 
 	void process_mic_data(wivrn::audio_data &&) override;
 	void pause() override;
@@ -253,6 +258,11 @@ struct pipewire_device : public audio_device
 			            params,
 			            1) < 0)
 				throw std::runtime_error("failed to connect microphone stream");
+
+			// runs on the same loop as mic_state_changed, destroyed with it
+			auto loop = pw_main_loop_get_loop(pw_loop.get());
+			timespec period{.tv_sec = 2, .tv_nsec = 0};
+			pw_loop_update_timer(loop, pw_loop_add_timer(loop, &pipewire_device::mic_watchdog, this), &period, &period, false);
 			U_LOG_I("pipewire microphone stream created (quantum: %u frames, %.2f ms)", quantum_size, (quantum_size * 1000.0) / desc.microphone->sample_rate);
 		}
 
@@ -266,6 +276,34 @@ struct pipewire_device : public audio_device
 	}
 };
 } // namespace
+
+// The headset reopens its microphone stream after Android disconnects it, but does not
+// start it again, and only gets "microphone on" when our stream changes state.
+// Repeat it while no audio arrives: it does nothing if the headset is already recording.
+void pipewire_device::mic_watchdog(void * self_v, uint64_t)
+{
+	auto self = (pipewire_device *)self_v;
+	uint32_t packets = self->mic_packets;
+	bool silent = self->mic_state == PW_STREAM_STATE_STREAMING and packets == self->mic_packets_seen;
+	self->mic_packets_seen = packets;
+
+	if (silent)
+	{
+		if (not self->mic_silent)
+			U_LOG_I("No microphone audio from the headset, asking it to start again");
+		try
+		{
+			self->session.send_control(to_headset::feature_control{to_headset::feature_control::microphone, true});
+		}
+		catch (std::exception & e)
+		{
+			U_LOG_W("failed to update microphone state: %s", e.what());
+		}
+	}
+	else if (self->mic_silent and self->mic_state == PW_STREAM_STATE_STREAMING)
+		U_LOG_I("Microphone audio is arriving again");
+	self->mic_silent = silent;
+}
 
 void pipewire_device::mic_process(void * self_v)
 {
@@ -411,6 +449,7 @@ void pipewire_device::speaker_process(void * self_v)
 
 void pipewire_device::process_mic_data(wivrn::audio_data && sample)
 {
+	++mic_packets;
 	auto size = sample.payload.size_bytes();
 	if (mic_samples.write(std::move(sample)))
 		mic_buffer_size_bytes += size;
