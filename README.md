@@ -9,7 +9,7 @@ One app: no VRCFaceTracking, no ALXR module, no Edrakon, nothing else to run on 
 > Everything else follows upstream WiVRn, and its documentation (further down this page) applies.
 
 > [!NOTE]
-> **New beta: `v26.11-qpro.1-beta`** (WiVRn 26.11) adds a device status window, device icons in WayVR and Motoc calibration restore. See [Beta features](#beta-features-v2611-qpro1-beta). The install instructions below are for the stable **26.9** release.
+> **New beta: `v26.11-qpro.2-beta`** (WiVRn 26.11) adds 3D controller and tracker models in WayVR and lets trackers be switched on after the server has started. See [Beta features](#beta-features-v2611-qpro2-beta). The install instructions below are for the stable **26.9** release.
 
 ## What this fork adds
 
@@ -23,6 +23,8 @@ One app: no VRCFaceTracking, no ALXR module, no Edrakon, nothing else to run on 
 | **Frame timing for overlays** (fpsVR-style) | `/dev/shm/wivrn-frametime`, [contrib/wayvr-fpsvr](contrib/wayvr-fpsvr) | WiVRn publishes each frame's CPU and GPU time for the focused app, with its name. The contrib folder puts it on the [WayVR](https://github.com/wlx-team/wayvr) watch: frame time graphs, FPS, temperatures, load and memory, game and VRChat world time, a Hide/Show stats button, and an on/off switch in the dashboard Settings. |
 | **Device status window** (beta) | Dashboard → Device Status | Headset, controllers, trackers and base stations at a glance. [Details](#device-status-window-beta) |
 | **Device icons in WayVR** (beta) | WayVR dashboard, bottom bar | The same devices inside VR. [Details](#device-icons-in-wayvr-beta) |
+| **3D device models** (beta) | WayVR, in your room | SteamVR's controller and tracker models where the real devices are. [Details](#3d-device-models-beta) |
+| **Tracker hotplug** (beta) | `config.json` | Switch listed Lighthouse trackers on after the server has started. [Details](#tracker-hotplug-beta) |
 | **Motoc calibration restore** (beta) | `wivrn-motoc-restore` user service | Reapplies your Motoc calibration when the headset connects. [Details](#motoc-calibration-restore-beta) |
 
 The headset app is **unchanged**: use the normal WiVRn app matching your server version (Meta Store, or the dashboard's install wizard).
@@ -398,26 +400,26 @@ This replaces your WayVR watch with one that has the stats (your old watch is ba
 
 Nothing to do: if WayVR was running, the installer restarted it so the watch shows straight away; if not, it shows the next time you start WayVR. (With `keep`, restart WayVR yourself once the stats are in your watch: `wayvr --replace`, or close and start it.) The stats start by themselves with WayVR from now on. Change what they show in WayVR's **Settings → FPS stats**; turn them off in the WiVRn dashboard → **Settings** → **fpsVR-style stats on the WayVR watch** (or `"wayvr-stats": false` in `~/.config/wivrn/config.json`).
 
-## Beta features (v26.11-qpro.1-beta)
+## Beta features (v26.11-qpro.2-beta)
 
 > [!WARNING]
 > These features are **beta**: they may change, and they have had little testing. [Reports are welcome](https://github.com/Seventh-Void/WiVRn-QPro-OSC/issues/new/choose).
 
-The beta is built on **WiVRn 26.11**, so the headset needs the **26.11** WiVRn app. Release notes: [v26.11-qpro.1-beta](releases/v26.11-qpro.1-beta.md).
+The beta is built on **WiVRn 26.11**, so the headset needs the **26.11** WiVRn app. Release notes: [v26.11-qpro.2-beta](releases/v26.11-qpro.2-beta.md).
 
 ### Installing the beta
 
-**Arch-based distributions:** download the packages from the [beta release](https://github.com/Seventh-Void/WiVRn-QPro-OSC/releases/tag/v26.11-qpro.1-beta), then:
+**Arch-based distributions:** download the packages from the [beta release](https://github.com/Seventh-Void/WiVRn-QPro-OSC/releases/tag/v26.11-qpro.2-beta), then:
 
 ```sh
-sudo pacman -U wivrn-server-26.11-3-x86_64.pkg.tar.zst wivrn-dashboard-26.11-3-x86_64.pkg.tar.zst
+sudo pacman -U wivrn-server-26.11-4-x86_64.pkg.tar.zst wivrn-dashboard-26.11-4-x86_64.pkg.tar.zst
 ```
 
-**Fedora 43, Debian 13, Ubuntu 26.04:** install the build dependencies from [Step 1](#step-1-install-wivrn-qpro-osc), plus PyQt6 for the device status window (`sudo dnf install python3-pyqt6-base` or `sudo apt install python3-pyqt6`). Then follow [the build commands](#build-and-install-fedora-debian-ubuntu-2604) with `v26.11-qpro.1-beta` in place of `v26.9-qpro.6`, and `-DGIT_TAG=v26.11` in place of `-DGIT_TAG=v26.9`. Skip the `setcap` line. These distributions are not tested.
+**Fedora 43, Debian 13, Ubuntu 26.04:** install the build dependencies from [Step 1](#step-1-install-wivrn-qpro-osc), plus PyQt6 for the device status window (`sudo dnf install python3-pyqt6-base` or `sudo apt install python3-pyqt6`). Then follow [the build commands](#build-and-install-fedora-debian-ubuntu-2604) with `v26.11-qpro.2-beta` in place of `v26.9-qpro.6`, and `-DGIT_TAG=v26.11` in place of `-DGIT_TAG=v26.9`. Skip the `setcap` line. These distributions are not tested.
 
 ### Device status window (beta)
 
-Open it from the WiVRn dashboard → **Device Status**. It is a small window, a bit like SteamVR's status window, showing your headset, controllers, trackers and base stations. Hover over an icon for its name and state; a pulsing icon is connected but not tracking yet.
+Open it from the WiVRn dashboard → **Device Status**. It is a small window, a bit like SteamVR's status window, showing your headset, controllers, trackers and base stations. Hover over an icon for its name and state. A solid controller or tracker icon is tracking, or, where WiVRn can't report tracking (including 26.11), switched on: it reports a battery level. A pulsing icon means neither is known.
 
 The **☰** menu has **Open WiVRn dashboard**, **Copy device status**, **Show frame time** (graph of the running game's frame time) and **Power off devices and close**.
 
@@ -435,10 +437,35 @@ The same devices in the bottom bar of the WayVR dashboard. It needs the beta `wi
 Arch-based, with the package from the beta release:
 
 ```sh
-sudo pacman -U wayvr-26.12.0-1.1-x86_64.pkg.tar.zst
+sudo pacman -U wayvr-26.12.0-1.3-x86_64.pkg.tar.zst
 ```
 
-Other distributions: follow [Step 1 of Part 2](#step-1-the-patched-wayvr), but clone `v26.11-qpro.1-beta`, use version `26.12.0` instead of `26.8.0` (checksum `934df197f9b4a4410da0db1e5a64b71502ef20625f113ac66d611c58fed9c1c9`), and apply all three patches: `screencast-status-crash fpsvr-settings-tab wivrn-device-strip`. The program must be at `/usr/bin/wivrn-device-status`, which the build commands above do.
+Other distributions: follow [Step 1 of Part 2](#step-1-the-patched-wayvr), but clone `v26.11-qpro.2-beta`, use version `26.12.0` instead of `26.8.0` (checksum `934df197f9b4a4410da0db1e5a64b71502ef20625f113ac66d611c58fed9c1c9`), and apply all five patches: `screencast-status-crash fpsvr-settings-tab wivrn-device-strip dashboard-where-you-look device-models`. The program must be at `/usr/bin/wivrn-device-status`, which the build commands above do.
+
+### 3D device models (beta)
+
+Your Index controllers and Lighthouse trackers drawn as 3D models where the real ones are, moving with them, using the patched WayVR.
+
+Turn it on in the WayVR dashboard → **Settings** → **Overlays** → **Device models (beta)**.
+
+- Shown while no game is running, and in game only while WayVR or its dashboard is open.
+- Needs `use-steamvr-lh` and SteamVR in `~/.local/share/Steam`: the models are read from your own SteamVR folder.
+- Controllers other than the Index (Knuckles), base stations and headsets are not shown. Every tracker uses the Vive Tracker model.
+- Buttons, triggers and sticks don't move.
+
+### Tracker hotplug (beta)
+
+Lighthouse devices normally have to be on when the server starts. Trackers you list by serial number can be switched on later. Add them to `~/.config/wivrn/config.json` and restart the server:
+
+```json
+"lh-hotplug-trackers": ["LHR-12345678", "LHR-9ABCDEF0"]
+```
+
+Your trackers' serial numbers are the `lhr-…` folder names in `~/.local/share/Steam/config/lighthouse/` (write them in capitals). **Controllers and base stations still have to be on at startup.**
+
+### Dashboard button (beta)
+
+With the patched WayVR, the dashboard button opens the dashboard where you are looking.
 
 ### Motoc calibration restore (beta)
 
