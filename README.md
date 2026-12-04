@@ -6,7 +6,11 @@ One app: no VRCFaceTracking, no ALXR module, no Edrakon, nothing else to run on 
 
 > [!IMPORTANT]
 > This is an unofficial fork. Please [**report problems here**](https://github.com/Seventh-Void/WiVRn-QPro-OSC/issues/new/choose), not to the WiVRn project.
-> Everything else is stock WiVRn 26.9, and its documentation (further down this page) applies.
+> Everything else follows upstream WiVRn, and its documentation (further down this page) applies.
+
+> [!IMPORTANT]
+> The `qpro-osc` development branch now follows **WiVRn 26.11** and requires the stock **26.11 headset app**. The release downloads, tagged build instructions and Arch PKGBUILD below still target the published **26.9** release.
+> To build the updated branch from source, use `git clone -b qpro-osc https://github.com/Seventh-Void/WiVRn-QPro-OSC.git ~/WiVRn-QPro-OSC` and replace `-DGIT_TAG=v26.9` with `-DGIT_TAG=v26.11` in the source build commands below. When reusing a build directory, also pass `-DGIT_DESC= -DGIT_COMMIT=` to clear any previous development version overrides.
 
 ## What this fork adds
 
@@ -19,7 +23,7 @@ One app: no VRCFaceTracking, no ALXR module, no Edrakon, nothing else to run on 
 | Tongue | automatic | Tongue out works on any Quest Pro. Advanced tongue tracking (left/right/up/down) needs BoltOn, whose tongue layout ("TongueHack", FB face tracking 2 slots 63–67) is mapped to tongue out/left/right/up/down, so VRCFaceTracking's ALXR module setting is not needed. |
 | **Frame timing for overlays** (fpsVR-style) | `/dev/shm/wivrn-frametime`, [contrib/wayvr-fpsvr](contrib/wayvr-fpsvr) | WiVRn publishes each frame's CPU and GPU time for the focused app, with its name. The contrib folder puts it on the [WayVR](https://github.com/wlx-team/wayvr) watch: frame time graphs, FPS, temperatures, load and memory, game and VRChat world time, a Hide/Show stats button, and an on/off switch in the dashboard Settings. |
 
-The headset app is **unchanged**: use the normal WiVRn 26.9 app (Meta Store, or the dashboard's install wizard).
+The headset app is **unchanged**: use the normal WiVRn app matching your server version (Meta Store, or the dashboard's install wizard).
 
 ### How it fits together
 
