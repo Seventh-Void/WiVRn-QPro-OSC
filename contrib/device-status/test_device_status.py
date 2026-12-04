@@ -19,9 +19,23 @@ assert d.icon_args("LHR-0", "Vive Tracker", 3) == ("T3", False)
 assert d.receiver_list(b"Attached lighthouse receiver devices: 2\n\tAAA\n\tBBB\n") == [b"AAA", b"BBB"]
 assert d.selected_device(b"LHR-0123ABCD: Connected to receiver AAA\n", b"AAA") == "LHR-0123ABCD"
 
+runtime = d.Runtime.__new__(d.Runtime)
+runtime.root = None
+
+
+def fake_battery(root, index, present, charging, charge):
+    present._obj.value = index == 1
+    return 0
+
+
+runtime.battery = fake_battery
+assert runtime.has_battery(1) and not runtime.has_battery(2)
+runtime.battery = None
+assert not runtime.has_battery(1)
+
 app = d.QApplication([])
 rows = [("Headset", "Quest Pro", "Streaming"), ("Left controller", "Knuckles Left", "Connected"),
-        ("LHR-1", "Vive Tracker", "Tracking"), ("Base station", "LHB-1", "Lighthouse tracking active")]
+        ("LHR-1", "Vive Tracker", "Tracking"), ("Base station", "LHB-1", "Lighthouse devices active")]
 window = d.DeviceWindow()
 window.render("Headset connected", rows)
 assert window.strip.count() == len(rows)

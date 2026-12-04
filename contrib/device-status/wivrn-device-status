@@ -59,12 +59,20 @@ class Runtime:
         self.pose = getattr(self.lib, "mnd_root_get_device_pose", None)
         if self.pose:
             self.pose.argtypes = [root, uint, c.POINTER(c.c_float * 7), c.POINTER(boolean)]
+        self.battery = getattr(self.lib, "mnd_root_get_device_battery_status", None)
+        if self.battery:
+            self.battery.argtypes = [root, uint, c.POINTER(boolean), c.POINTER(boolean), c.POINTER(c.c_float)]
         self.root = root()
         self.power_targets = set()
 
     def close(self):
         if self.root:
             self.lib.mnd_root_destroy(c.byref(self.root))
+
+    def has_battery(self, index):
+        present, charging, charge = c.c_bool(), c.c_bool(), c.c_float()
+        return bool(self.battery) and self.battery(
+            self.root, index, c.byref(present), c.byref(charging), c.byref(charge)) == 0 and present.value
 
     def devices(self):
         if not self.root and self.lib.mnd_root_create(c.byref(self.root)):
@@ -111,8 +119,9 @@ class Runtime:
             elif self.pose and self.pose(self.root, index, c.byref((c.c_float * 7)()), c.byref(tracked)) == 0:
                 status = "Tracking" if tracked.value else "Detected"
             else:
-                status = "Detected"
-            if status == "Tracking" and not self.lighthouse_tracking:
+                # No tracking-state or pose call in this libmonado: a battery reading means switched on.
+                status = "On" if self.has_battery(index) else "Detected"
+            if status in ("Tracking", "On") and not self.lighthouse_tracking:
                 origin = c.c_uint32()
                 origin_name = c.c_char_p()
                 if not self.lib.mnd_root_get_device_info_u32(self.root, index, TRACKING_ORIGIN_PROPERTY, c.byref(origin)):
@@ -144,7 +153,7 @@ def saved_stations(lighthouse_tracking=False):
         universes = json.loads(DATABASE.read_text()).get("known_universes", [])
         stations = universes[-1].get("base_stations", []) if universes else []
         serials = tuple(dict.fromkeys(item["base_serial_number"] for item in stations))
-        status = "Lighthouse tracking active" if lighthouse_tracking else "No Lighthouse device tracking"
+        status = "Lighthouse devices active" if lighthouse_tracking else "No active Lighthouse device"
         return [("Base station", f"LHB-{serial:08X}", status) for serial in serials]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []
@@ -647,7 +656,7 @@ class DeviceWindow(QWidget):
             layout.setAlignment(Qt.AlignmentFlag.AlignTop)
             icon = QLabel()
             icon.setFixedHeight(38)
-            ready = status in ("Tracking", "Streaming", "Lighthouse tracking active")
+            ready = status in ("Tracking", "On", "Streaming", "Lighthouse devices active")
             if kind not in ("Headset", "Base station") and status in ("Connected", "Detected"):
                 green = device_icon(kind, code, True, is_index)
                 grey = device_icon(kind, code, False, is_index)
@@ -692,7 +701,7 @@ def wayvr_strip_image(devices):
             code, is_index = icon_args(kind, name)
             green = device_icon(kind, code, True, is_index)
             grey = device_icon(kind, code, False, is_index)
-            if status in ("Tracking", "Streaming", "Lighthouse tracking active"):
+            if status in ("Tracking", "On", "Streaming", "Lighthouse devices active"):
                 icon = green
             elif status in ("Connected", "Detected"):
                 icon = tracking_pulse(green, grey, 0.55)
