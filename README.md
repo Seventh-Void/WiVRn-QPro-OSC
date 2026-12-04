@@ -9,7 +9,7 @@ One app: no VRCFaceTracking, no ALXR module, no Edrakon, nothing else to run on 
 > Everything else follows upstream WiVRn, and its documentation (further down this page) applies.
 
 > [!NOTE]
-> **New beta: `v26.11-qpro.2-beta`** (WiVRn 26.11) adds 3D controller and tracker models in WayVR and lets trackers be switched on after the server has started. See [Beta features](#beta-features-v2611-qpro2-beta). The install instructions below are for the stable **26.9** release.
+> **Latest release: `v26.11-qpro.2-beta`** (WiVRn 26.11) adds 3D controller and tracker models in WayVR and lets trackers be switched on after the server has started. See [Beta features](#beta-features-v2611-qpro2-beta). To stay on **26.9**, use the [`v26.9-qpro.6` release](https://github.com/Seventh-Void/WiVRn-QPro-OSC/releases/tag/v26.9-qpro.6) and [its instructions](https://github.com/Seventh-Void/WiVRn-QPro-OSC/blob/v26.9-qpro.6/README.md#install).
 
 ## What this fork adds
 
@@ -126,12 +126,12 @@ From the [latest release](https://github.com/Seventh-Void/WiVRn-QPro-OSC/release
 
 | You use | Part 1 | Part 2 (optional) |
 |---|---|---|
-| Arch Linux, CachyOS, EndeavourOS, Manjaro | `wivrn-server-26.9-6-x86_64.pkg.tar.zst` and `wivrn-dashboard-26.9-6-x86_64.pkg.tar.zst` | `wayvr-26.8.0-1.4-x86_64.pkg.tar.zst` and `wayvr-watch-stats.tar.gz` |
+| Arch Linux, CachyOS, EndeavourOS, Manjaro | `wivrn-server-26.11-4-x86_64.pkg.tar.zst` and `wivrn-dashboard-26.11-4-x86_64.pkg.tar.zst` | `wayvr-26.12.0-1.3-x86_64.pkg.tar.zst` and `wayvr-watch-stats.tar.gz` |
 | Fedora, Debian, Ubuntu, Mint | nothing: you build it with the commands below | `wayvr-watch-stats.tar.gz` (WayVR itself you build with the commands below) |
 
 `SHA256SUMS` is optional: it lets you check the downloads with `sha256sum -c --ignore-missing SHA256SUMS`.
 
-The headset app is the stock **WiVRn 26.9** app (Meta Store, or the dashboard's install wizard): nothing to download from here.
+The headset app is the stock **WiVRn 26.11** app (Meta Store, or the dashboard's install wizard): nothing to download from here.
 
 The Arch packages are what this fork is developed and tested on. For Fedora, Debian, Ubuntu and Mint, every package name below was checked against that distribution's repositories, but the full build hasn't been run there yet: if a step fails, please [open an issue](https://github.com/Seventh-Void/WiVRn-QPro-OSC/issues/new/choose) with the error.
 
@@ -146,14 +146,14 @@ Pick your distribution.
 With the two downloaded packages, in the folder you downloaded them to:
 
 ```sh
-sudo pacman -U wivrn-server-26.9-6-x86_64.pkg.tar.zst wivrn-dashboard-26.9-6-x86_64.pkg.tar.zst
+sudo pacman -U wivrn-server-26.11-4-x86_64.pkg.tar.zst wivrn-dashboard-26.11-4-x86_64.pkg.tar.zst
 ```
 
 Or build the packages yourself instead:
 
 ```sh
 sudo pacman -S --needed base-devel git
-git clone -b v26.9-qpro.6 https://github.com/Seventh-Void/WiVRn-QPro-OSC.git ~/WiVRn-QPro-OSC
+git clone -b v26.11-qpro.2-beta https://github.com/Seventh-Void/WiVRn-QPro-OSC.git ~/WiVRn-QPro-OSC
 cd ~/WiVRn-QPro-OSC/archlinux
 makepkg -si
 cd ~
@@ -172,7 +172,7 @@ These packages replace the AUR packages of the same name (same version, newer pa
      wayland-devel libX11-devel libXrandr-devel json-devel libarchive-devel librsvg2-devel libpng-devel \
      openssl-devel libcurl-devel fontconfig-devel libdrm-devel glib2-devel opencv-devel android-tools \
      qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel qt6-qttools-devel qcoro-qt6-devel \
-     extra-cmake-modules kf6-kirigami-devel kf6-ki18n-devel kf6-kcoreaddons-devel kf6-qqc2-desktop-style \
+     python3-pyqt6-base extra-cmake-modules kf6-kirigami-devel kf6-ki18n-devel kf6-kcoreaddons-devel kf6-qqc2-desktop-style \
      kf6-kiconthemes-devel kf6-kirigami-addons
    ```
 
@@ -193,7 +193,7 @@ These packages replace the AUR packages of the same name (same version, newer pa
      libx264-dev libxcb-randr0-dev libxrandr-dev nlohmann-json3-dev libarchive-dev librsvg2-dev libpng-dev \
      libssl-dev libcurl4-openssl-dev libfontconfig-dev libdrm-dev libglib2.0-dev libopencv-dev adb \
      android-sdk-platform-tools-common \
-     qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-declarative-private-dev qt6-tools-dev qcoro-qt6-dev \
+     python3-pyqt6 qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-declarative-private-dev qt6-tools-dev qcoro-qt6-dev \
      extra-cmake-modules libkirigami-dev libkf6i18n-dev libkf6coreaddons-dev libkf6qqc2desktopstyle-dev \
      libkf6iconthemes-dev qml6-module-org-kde-kirigami qml6-module-org-kde-kirigamiaddons-components \
      qml6-module-org-kde-kirigamiaddons-formcard qml6-module-qtquick-dialogs
@@ -203,10 +203,12 @@ These packages replace the AUR packages of the same name (same version, newer pa
 
 #### Build and install (Fedora, Debian, Ubuntu 26.04)
 
+Building 26.11 on these distributions is not tested.
+
 ```sh
-git clone -b v26.9-qpro.6 https://github.com/Seventh-Void/WiVRn-QPro-OSC.git ~/WiVRn-QPro-OSC
+git clone -b v26.11-qpro.2-beta https://github.com/Seventh-Void/WiVRn-QPro-OSC.git ~/WiVRn-QPro-OSC
 cd ~/WiVRn-QPro-OSC
-cmake -B build -G Ninja -DGIT_TAG=v26.9 -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr \
+cmake -B build -G Ninja -DGIT_TAG=v26.11 -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr \
       -DWIVRN_BUILD_SERVER=ON -DWIVRN_BUILD_DASHBOARD=ON -DWIVRN_BUILD_CLIENT=OFF -DWIVRN_BUILD_WIVRNCTL=ON \
       -DWIVRN_OPENXR_MANIFEST_TYPE=relative -Wno-dev
 cmake --build build
@@ -215,7 +217,7 @@ sudo setcap CAP_SYS_NICE=+ep /usr/bin/wivrn-server
 cd ~
 ```
 
-`-DGIT_TAG=v26.9` keeps the version the same as upstream, so the dashboard installs the matching stock headset app. `setcap` lets the server run its threads at a higher priority (the Debian package of WiVRn does the same); run it again after every rebuild.
+`-DGIT_TAG=v26.11` keeps the version the same as upstream, so the dashboard installs the matching stock headset app. `setcap` lets the server run its threads at a higher priority (the Debian package of WiVRn does the same); run it again after every rebuild.
 
 #### Linux Mint 22, Ubuntu 24.04 LTS
 
@@ -230,9 +232,9 @@ sudo apt install -y build-essential cmake ninja-build git pkg-config glslang-too
   libx264-dev libxcb-randr0-dev libxrandr-dev nlohmann-json3-dev libarchive-dev librsvg2-dev libpng-dev \
   libssl-dev libcurl4-openssl-dev libfontconfig-dev libdrm-dev libglib2.0-dev libopencv-dev adb \
   android-sdk-platform-tools-common
-git clone -b v26.9-qpro.6 https://github.com/Seventh-Void/WiVRn-QPro-OSC.git ~/WiVRn-QPro-OSC
+git clone -b v26.11-qpro.2-beta https://github.com/Seventh-Void/WiVRn-QPro-OSC.git ~/WiVRn-QPro-OSC
 cd ~/WiVRn-QPro-OSC
-cmake -B build -G Ninja -DGIT_TAG=v26.9 -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr \
+cmake -B build -G Ninja -DGIT_TAG=v26.11 -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr \
       -DWIVRN_BUILD_SERVER=ON -DWIVRN_BUILD_DASHBOARD=OFF -DWIVRN_BUILD_CLIENT=OFF -DWIVRN_BUILD_WIVRNCTL=ON \
       -DWIVRN_OPENXR_MANIFEST_TYPE=relative -Wno-dev
 cmake --build build
@@ -323,20 +325,20 @@ FPS, frame time graphs, temperatures, load and memory on the [WayVR](https://git
 
 ### Step 1: the patched WayVR
 
-Optional: the stats and graphs also work with your distribution's WayVR. The patched WayVR 26.8.0 adds **Settings → FPS stats** and fixes a WayVR crash when a screen share connects. To use it, install it instead of your distribution's WayVR.
+Optional: the stats and graphs also work with your distribution's WayVR. The patched WayVR 26.12.0 adds **Settings → FPS stats**, [WiVRn device icons](#device-icons-in-wayvr-beta) and [3D device models](#3d-device-models-beta), and fixes a WayVR crash when a screen share connects. To use it, install it instead of your distribution's WayVR.
 
 #### Arch Linux, CachyOS, EndeavourOS, Manjaro
 
 With the downloaded package:
 
 ```sh
-sudo pacman -U wayvr-26.8.0-1.4-x86_64.pkg.tar.zst
+sudo pacman -U wayvr-26.12.0-1.3-x86_64.pkg.tar.zst
 ```
 
 Or build it yourself (needs the `~/WiVRn-QPro-OSC` clone from Part 1, or clone it now):
 
 ```sh
-[ -d ~/WiVRn-QPro-OSC ] || git clone -b v26.9-qpro.6 https://github.com/Seventh-Void/WiVRn-QPro-OSC.git ~/WiVRn-QPro-OSC
+[ -d ~/WiVRn-QPro-OSC ] || git clone -b v26.11-qpro.2-beta https://github.com/Seventh-Void/WiVRn-QPro-OSC.git ~/WiVRn-QPro-OSC
 cd ~/WiVRn-QPro-OSC/contrib/wayvr-fpsvr/wayvr-pkg
 makepkg -si
 cd ~
@@ -368,15 +370,15 @@ cd ~
 2. Build and install. This uses [rustup](https://rustup.rs) (installs Rust for your user only, in `~/.cargo`), because the distributions' Rust is older than WayVR needs. OpenVR support is left out (not packaged everywhere; WiVRn uses OpenXR).
 
    ```sh
-   [ -d ~/WiVRn-QPro-OSC ] || git clone -b v26.9-qpro.6 https://github.com/Seventh-Void/WiVRn-QPro-OSC.git ~/WiVRn-QPro-OSC
+   [ -d ~/WiVRn-QPro-OSC ] || git clone -b v26.11-qpro.2-beta https://github.com/Seventh-Void/WiVRn-QPro-OSC.git ~/WiVRn-QPro-OSC
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
    . "$HOME/.cargo/env"
    cd ~
-   curl -L -o wayvr-26.8.0.tar.gz https://github.com/wayvr-org/wayvr/archive/refs/tags/v26.8.0.tar.gz
-   echo "8db6d52b8be462b132d05c119b526094bef9fbe4b8b605dec44e5979f41256ef  wayvr-26.8.0.tar.gz" | sha256sum -c
-   tar xf wayvr-26.8.0.tar.gz
-   cd wayvr-26.8.0
-   for p in screencast-status-crash fpsvr-settings-tab; do
+   curl -L -o wayvr-26.12.0.tar.gz https://github.com/wayvr-org/wayvr/archive/refs/tags/v26.12.0.tar.gz
+   echo "934df197f9b4a4410da0db1e5a64b71502ef20625f113ac66d611c58fed9c1c9  wayvr-26.12.0.tar.gz" | sha256sum -c
+   tar xf wayvr-26.12.0.tar.gz
+   cd wayvr-26.12.0
+   for p in screencast-status-crash fpsvr-settings-tab wivrn-device-strip dashboard-where-you-look device-models; do
      patch -Np1 -i ~/WiVRn-QPro-OSC/contrib/wayvr-fpsvr/wayvr-pkg/$p.patch
    done
    (cd wayvr && cargo build --release --no-default-features --features openxr,osc,wayland,whisper,x11)
@@ -405,19 +407,15 @@ Nothing to do: if WayVR was running, the installer restarted it so the watch sho
 > [!WARNING]
 > These features are **beta**: they may change, and they have had little testing. [Reports are welcome](https://github.com/Seventh-Void/WiVRn-QPro-OSC/issues/new/choose).
 
-The beta is built on **WiVRn 26.11**, so the headset needs the **26.11** WiVRn app. Release notes: [v26.11-qpro.2-beta](releases/v26.11-qpro.2-beta.md).
+These come with the current release, built on **WiVRn 26.11**, so the headset needs the **26.11** WiVRn app. Release notes: [v26.11-qpro.2-beta](releases/v26.11-qpro.2-beta.md).
 
 ### Installing the beta
 
-**Arch-based distributions:** download the packages from the [beta release](https://github.com/Seventh-Void/WiVRn-QPro-OSC/releases/tag/v26.11-qpro.2-beta), then:
-
-```sh
-sudo pacman -U wivrn-server-26.11-4-x86_64.pkg.tar.zst wivrn-dashboard-26.11-4-x86_64.pkg.tar.zst
-```
-
-**Fedora 43, Debian 13, Ubuntu 26.04:** install the build dependencies from [Step 1](#step-1-install-wivrn-qpro-osc), plus PyQt6 for the device status window (`sudo dnf install python3-pyqt6-base` or `sudo apt install python3-pyqt6`). Then follow [the build commands](#build-and-install-fedora-debian-ubuntu-2604) with `v26.11-qpro.2-beta` in place of `v26.9-qpro.6`, and `-DGIT_TAG=v26.11` in place of `-DGIT_TAG=v26.9`. Skip the `setcap` line. These distributions are not tested.
+Follow [Install](#install). The device icons and 3D models also need the patched WayVR from [Part 2, step 1](#step-1-the-patched-wayvr). The device status window needs PyQt6; on Fedora, Debian and Ubuntu it is built to `/usr/bin/wivrn-device-status`.
 
 ### Device status window (beta)
+
+<p align="center"><img src="images/fork/device-status.png" alt="Device Status window: headset, both controllers, three trackers (two switched off) and two base stations"></p>
 
 Open it from the WiVRn dashboard → **Device Status**. It is a small window, a bit like SteamVR's status window, showing your headset, controllers, trackers and base stations. Hover over an icon for its name and state. A solid controller or tracker icon is tracking, or, where WiVRn can't report tracking (including 26.11), switched on: it reports a battery level. A pulsing icon means neither is known.
 
@@ -432,17 +430,11 @@ The **☰** menu has **Open WiVRn dashboard**, **Copy device status**, **Show fr
 
 ### Device icons in WayVR (beta)
 
-The same devices in the bottom bar of the WayVR dashboard. It needs the beta `wivrn-dashboard` and the patched **WayVR 26.12.0**, which also includes the **Settings → FPS stats** tab and the screen share crash fix.
-
-Arch-based, with the package from the beta release:
-
-```sh
-sudo pacman -U wayvr-26.12.0-1.3-x86_64.pkg.tar.zst
-```
-
-Other distributions: follow [Step 1 of Part 2](#step-1-the-patched-wayvr), but clone `v26.11-qpro.2-beta`, use version `26.12.0` instead of `26.8.0` (checksum `934df197f9b4a4410da0db1e5a64b71502ef20625f113ac66d611c58fed9c1c9`), and apply all five patches: `screencast-status-crash fpsvr-settings-tab wivrn-device-strip dashboard-where-you-look device-models`. The program must be at `/usr/bin/wivrn-device-status`, which the build commands above do.
+The same devices in the bottom bar of the WayVR dashboard. It needs `wivrn-dashboard` from this release and the [patched WayVR 26.12.0](#step-1-the-patched-wayvr).
 
 ### 3D device models (beta)
+
+<p align="center"><img src="images/fork/wayvr-device-models.jpg" alt="In the headset: 3D Index controllers and a Vive tracker in front of the WayVR dashboard, with device icons along its bottom bar" width="450"></p>
 
 Your Index controllers and Lighthouse trackers drawn as 3D models where the real ones are, moving with them, using the patched WayVR.
 
