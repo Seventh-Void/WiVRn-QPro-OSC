@@ -41,12 +41,14 @@
 #include "wivrn_uinput.h"
 #include "xrt/xrt_results.h"
 #include "xrt/xrt_system.h"
+#include <array>
 #include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <vector>
 
 struct b_system;
 struct ipc_server;
@@ -95,6 +97,8 @@ class wivrn_session : public xrt_system_devices
 	int32_t left_controller_index;
 	wivrn_controller right_controller;
 	int32_t right_controller_index;
+	//! Lighthouse controllers able to take each hand, left then right.
+	std::array<std::vector<int32_t>, 2> lh_hands;
 	wivrn_controller left_hand_interaction;
 	int32_t left_hand_interaction_index;
 	wivrn_controller right_hand_interaction;

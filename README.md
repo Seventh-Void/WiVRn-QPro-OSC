@@ -445,15 +445,15 @@ Turn it on in the WayVR dashboard → **Settings** → **Overlays** → **Device
 - Controllers other than the Index (Knuckles), base stations and headsets are not shown. Every tracker uses the Vive Tracker model.
 - Buttons, triggers and sticks don't move.
 
-### Tracker hotplug
+### Lighthouse hotplug
 
-Lighthouse devices normally have to be on when the server starts. With `use-steamvr-lh`, trackers you list by serial number can be switched on later. Add them to `~/.config/wivrn/config.json` and restart the server:
+With `use-steamvr-lh`, trackers and Index controllers that SteamVR has seen before can be switched on after the server has started. Your Quest controllers or hand tracking keep your hands until an Index controller is on. To stop an old device being listed, add its serial number to `~/.config/wivrn/config.json` and restart the server:
 
 ```json
-"lh-hotplug-trackers": ["LHR-12345678", "LHR-9ABCDEF0"]
+"lh-hotplug-exclude": ["LHR-12345678"]
 ```
 
-Your trackers' serial numbers are the `lhr-…` folder names in `~/.local/share/Steam/config/lighthouse/` (write them in capitals). **Controllers and base stations still have to be on at startup.** A listed tracker holds its place from server start, even while off, so games may see a tracker that isn't tracking: list only ones you use.
+**Base stations still have to be on at startup.** Games may see a reserved device while it is off. A switched off controller gives your hand back after about 10 seconds. Switching a controller on or off mid-game moves buttons and sticks at once, but finger tracking needs the game restarted.
 
 ### Dashboard button
 

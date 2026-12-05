@@ -1,0 +1,256 @@
+From e841640ace8e7e91fefdc8ef7938a2f14aee866d Mon Sep 17 00:00:00 2001
+From: Seventh-Void <25708999+Seventh-Void@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 20:21:47 +0000
+Subject: [PATCH] d/steamvr_lh: reserve slots for Index controllers switched on
+ after setup
+
+LH_HOTPLUG_TRACKERS entries may name a hand (SERIAL:left, SERIAL:right) to
+reserve an Index controller. steamvr_lh_device_connected() says which devices
+are on, so the server can move the hand roles.
+---
+ src/xrt/drivers/steamvr_lh/device.cpp         | 59 +++++++++++++++----
+ src/xrt/drivers/steamvr_lh/device.hpp         | 13 +++-
+ src/xrt/drivers/steamvr_lh/steamvr_lh.cpp     | 26 ++++++--
+ .../drivers/steamvr_lh/steamvr_lh_interface.h | 14 +++++
+ 4 files changed, 96 insertions(+), 16 deletions(-)
+
+diff --git a/src/xrt/drivers/steamvr_lh/device.cpp b/src/xrt/drivers/steamvr_lh/device.cpp
+index 0c49c59f7..db4d25cf9 100644
+--- a/src/xrt/drivers/steamvr_lh/device.cpp
++++ b/src/xrt/drivers/steamvr_lh/device.cpp
+@@ -18,6 +18,8 @@
+ 
+ #include "interfaces/context.hpp"
+ 
++#include "vive/vive_bindings.h"
++
+ #include "util/u_debug.h"
+ #include "util/u_device.h"
+ #include "util/u_device_id.h"
+@@ -409,6 +411,37 @@ ControllerDevice::set_input_class(const InputClass *input_class)
+ 	this->input_count = inputs_vec.size();
+ }
+ 
++void
++ControllerDevice::reserve_as_controller(xrt_hand hand)
++{
++	const bool left = hand == XRT_HAND_LEFT;
++	this->reserved = true;
++	this->name = XRT_DEVICE_INDEX_CONTROLLER;
++	this->device_type = left ? XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER : XRT_DEVICE_TYPE_RIGHT_HAND_CONTROLLER;
++	this->skeleton_hand = hand;
++	std::snprintf(this->str, XRT_DEVICE_NAME_LEN, "Valve Knuckles %s", left ? "Left" : "Right");
++	// Clients copy the input list when they connect, so it has to exist before the controller does.
++	set_input_class(&controller_classes.at("index_controller"));
++	if (debug_get_bool_option_lh_emulate_hand()) {
++		add_hand_input(hand, left ? "/skeleton/hand/left" : "/skeleton/hand/right");
++	}
++	this->binding_profiles = vive_binding_profiles_index;
++	this->binding_profile_count = vive_binding_profiles_index_count;
++	set_haptic_handle(0);
++}
++
++void
++ControllerDevice::add_hand_input(xrt_hand hand, std::string_view path)
++{
++	assert(inputs_vec.capacity() >= inputs_vec.size() + 1);
++	const xrt_input_name tracker_name =
++	    (hand == XRT_HAND_RIGHT) ? XRT_INPUT_HT_CONFORMING_RIGHT : XRT_INPUT_HT_CONFORMING_LEFT;
++	inputs_vec.push_back({true, 0, tracker_name, {}});
++	inputs_map.insert({path, &inputs_vec.back()});
++	this->input_count = inputs_vec.size();
++	has_hand_tracking = true;
++}
++
+ void
+ ControllerDevice::reserve_as_tracker()
+ {
+@@ -526,14 +559,9 @@ ControllerDevice::set_skeleton(std::span<const vr::VRBoneTransform_t> bones,
+ {
+ 	assert(bones.size() == eBone_Count);
+ 	generate_palm_pose_offset(bones, hand);
+-	if (!is_simulated && debug_get_bool_option_lh_emulate_hand()) {
+-		assert(inputs_vec.capacity() >= inputs_vec.size() + 1);
+-		const xrt_input_name tracker_name =
+-		    (hand == XRT_HAND_RIGHT) ? XRT_INPUT_HT_CONFORMING_RIGHT : XRT_INPUT_HT_CONFORMING_LEFT;
+-		inputs_vec.push_back({true, 0, tracker_name, {}});
+-		inputs_map.insert({path, &inputs_vec.back()});
+-		this->input_count = inputs_vec.size();
+-		has_hand_tracking = true;
++	// A reserved controller added its hand input already, there is no room for a second one.
++	if (!is_simulated && debug_get_bool_option_lh_emulate_hand() && !(reserved && has_hand_tracking)) {
++		add_hand_input(hand, path);
+ 	}
+ }
+ 
+@@ -688,6 +716,11 @@ Device::get_input_from_name(const std::string_view name)
+ void
+ ControllerDevice::set_haptic_handle(vr::VRInputComponentHandle_t handle)
+ {
++	// A reserved slot made its output before the driver existed; clients hold it, so only take the handle.
++	if (reserved && output != nullptr) {
++		haptic_handle = handle;
++		return;
++	}
+ 	// this should only be set once
+ 	assert(output == nullptr);
+ 	DEV_DEBUG("setting haptic handle for %" PRIu64, handle);
+@@ -811,12 +844,18 @@ Device::get_pose(uint64_t at_timestamp_ns, xrt_space_relation *out_relation)
+ 	                               out_relation);
+ }
+ 
++bool
++Device::is_connected(int64_t max_age_ns) const
++{
++	const int64_t seen = this->connected_ns;
++	return seen != 0 && os_monotonic_get_ns() - seen < max_age_ns;
++}
++
+ xrt_result_t
+ Device::get_battery_status(bool *out_present, bool *out_charging, float *out_charge)
+ {
+ 	// The driver keeps the last charge of a device that was switched off: only report it while poses arrive.
+-	const int64_t seen = this->connected_ns;
+-	*out_present = this->provides_battery_status && seen != 0 && os_monotonic_get_ns() - seen < int64_t{3} * U_TIME_1S_IN_NS;
++	*out_present = this->provides_battery_status && is_connected(int64_t{3} * U_TIME_1S_IN_NS);
+ 	*out_charging = this->charging;
+ 	*out_charge = this->charge;
+ 	return XRT_SUCCESS;
+diff --git a/src/xrt/drivers/steamvr_lh/device.hpp b/src/xrt/drivers/steamvr_lh/device.hpp
+index 6f7db2330..63d2c0257 100644
+--- a/src/xrt/drivers/steamvr_lh/device.hpp
++++ b/src/xrt/drivers/steamvr_lh/device.hpp
+@@ -81,6 +81,10 @@ public:
+ 	void
+ 	update_pose(const vr::DriverPose_t &newPose) const;
+ 
++	//! True if the driver reported the device connected within the last @p max_age_ns.
++	bool
++	is_connected(int64_t max_age_ns) const;
++
+ 	//! Helper to use the @ref m_relation_history member.
+ 	void
+ 	get_pose(uint64_t at_timestamp_ns, xrt_space_relation *out_relation);
+@@ -279,7 +283,11 @@ public:
+ 	void
+ 	reserve_as_tracker();
+ 
+-	//! True until the driver reports the tracker a placeholder stands for.
++	//! Make this a placeholder for an Index controller that is not switched on yet.
++	void
++	reserve_as_controller(xrt_hand hand);
++
++	//! True until the driver reports the device a placeholder stands for.
+ 	bool
+ 	is_waiting() const
+ 	{
+@@ -313,6 +321,9 @@ protected:
+ 	generate_palm_pose_offset(std::span<const vr::VRBoneTransform_t> bones, xrt_hand hand);
+ 
+ private:
++	void
++	add_hand_input(xrt_hand hand, std::string_view path);
++
+ 	bool reserved{false};
+ 	vr::VRInputComponentHandle_t haptic_handle{0};
+ 	size_t latest_haptic_event{0};
+diff --git a/src/xrt/drivers/steamvr_lh/steamvr_lh.cpp b/src/xrt/drivers/steamvr_lh/steamvr_lh.cpp
+index 9bbd04c0e..29fc9ae88 100644
+--- a/src/xrt/drivers/steamvr_lh/steamvr_lh.cpp
++++ b/src/xrt/drivers/steamvr_lh/steamvr_lh.cpp
+@@ -419,8 +419,12 @@ Context::reserve_trackers()
+ 
+ 	while (!rest.empty()) {
+ 		const size_t comma = rest.find(',');
+-		const std::string serial{rest.substr(0, comma)};
++		// "SERIAL" for a tracker, "SERIAL:left" or "SERIAL:right" for an Index controller
++		const std::string_view entry = rest.substr(0, comma);
+ 		rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
++		const size_t colon = entry.find(':');
++		const std::string serial{entry.substr(0, colon)};
++		const std::string_view hand = colon == std::string_view::npos ? std::string_view{} : entry.substr(colon + 1);
+ 
+ 		size_t slot = MAX_CONTROLLERS;
+ 		bool known = serial.empty();
+@@ -437,8 +441,14 @@ Context::reserve_trackers()
+ 
+ 		controller[slot] = new ControllerDevice(
+ 		    slot + 1, DeviceBuilder{this->shared_from_this(), nullptr, serial.c_str(), STEAM_INSTALL_DIR});
+-		controller[slot]->reserve_as_tracker();
+-		CTX_INFO("Reserved a slot for tracker %s", serial.c_str());
++		if (hand == "left") {
++			controller[slot]->reserve_as_controller(XRT_HAND_LEFT);
++		} else if (hand == "right") {
++			controller[slot]->reserve_as_controller(XRT_HAND_RIGHT);
++		} else {
++			controller[slot]->reserve_as_tracker();
++		}
++		CTX_INFO("Reserved a slot for %.*s", static_cast<int>(entry.size()), entry.data());
+ 	}
+ }
+ 
+@@ -465,14 +475,14 @@ Context::attach_reserved(const char *serial, vr::ITrackedDeviceServerDriver *dri
+ 	// As in `setup_controller`, never call into the driver with `devices_mut` held.
+ 	vr::EVRInitError err = driver->Activate(slot + 1);
+ 	if (err != vr::VRInitError_None) {
+-		CTX_ERR("Activating tracker %s failed: error %u", serial, err);
++		CTX_ERR("Activating %s failed: error %u", serial, err);
+ 		// free the slot so that the next time it appears is tried again
+ 		std::lock_guard lk(this->devices_mut);
+ 		controller[slot]->attach(nullptr);
+ 		return false;
+ 	}
+ 
+-	CTX_INFO("Tracker %s connected to its reserved slot", serial);
++	CTX_INFO("%s connected to its reserved slot", serial);
+ 	return true;
+ }
+ 
+@@ -1078,6 +1088,12 @@ Context::Log(const char *pchLogMessage)
+ }
+ // NOLINTEND(bugprone-easily-swappable-parameters)
+ 
++extern "C" bool
++steamvr_lh_device_connected(struct xrt_device *xdev, int64_t max_age_ns)
++{
++	return static_cast<Device *>(xdev)->is_connected(max_age_ns);
++}
++
+ extern "C" enum xrt_result
+ steamvr_lh_create_devices(struct xrt_prober *xp, struct xrt_system_devices *xsysd)
+ {
+diff --git a/src/xrt/drivers/steamvr_lh/steamvr_lh_interface.h b/src/xrt/drivers/steamvr_lh/steamvr_lh_interface.h
+index 9eb703285..a7ab6fb0c 100644
+--- a/src/xrt/drivers/steamvr_lh/steamvr_lh_interface.h
++++ b/src/xrt/drivers/steamvr_lh/steamvr_lh_interface.h
+@@ -9,6 +9,11 @@
+ 
+ #include <xrt/xrt_results.h>
+ 
++#include <stdbool.h>
++#include <stdint.h>
++
++struct xrt_device;
++
+ #pragma once
+ 
+ #ifdef __cplusplus
+@@ -36,6 +41,15 @@ extern "C" {
+ enum xrt_result
+ steamvr_lh_create_devices(struct xrt_prober *xp, struct xrt_system_devices *xsysd);
+ 
++/*!
++ * Whether a device made by @ref steamvr_lh_create_devices reported itself connected
++ * within the last @p max_age_ns. Only call with such a device.
++ *
++ * @ingroup drv_steamvr_lh
++ */
++bool
++steamvr_lh_device_connected(struct xrt_device *xdev, int64_t max_age_ns);
++
+ 
+ #ifdef __cplusplus
+ }
+-- 
+2.56.1
+

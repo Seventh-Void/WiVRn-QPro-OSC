@@ -178,7 +178,18 @@ Default value: `[]`
 
 Only available when built with `WIVRN_FEATURE_STEAMVR_LIGHTHOUSE`. Experimental.
 
-Serial numbers of Lighthouse trackers that may be switched on after the server has started, such as `["LHR-12345678"]`. A slot is reserved for each one that is not on at startup. Other devices still have to be on when the server starts.
+Trackers and Index controllers that SteamVR has recorded (`~/.steam/root/config/lighthouse`) may be switched on after the server has started: a slot is reserved for each one that is not on at startup. An Index controller takes its hand only while it is on. This setting adds tracker serial numbers SteamVR has not recorded, such as `["LHR-12345678"]`.
+
+A switched off controller gives its hand back after about 10 seconds. Games may see a reserved device that is not tracking.
+
+Finger joints do not follow the switch while an app is running: one using the headset's hand tracking keeps it when a controller is switched on later, and one that started with the controller on keeps the controller's, until restarted.
+
+## `lh-hotplug-exclude`
+Default value: `[]`
+
+Only available when built with `WIVRN_FEATURE_STEAMVR_LIGHTHOUSE`. Experimental.
+
+Serial numbers that are not reserved, for devices you no longer use.
 
 ## `port`
 Default value: `9757`

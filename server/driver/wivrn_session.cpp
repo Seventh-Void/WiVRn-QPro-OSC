@@ -53,7 +53,6 @@
 #include "xrt/xrt_session.h"
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <magic_enum.hpp>
 #include <multi/comp_multi_interface.h>
@@ -64,6 +63,7 @@
 #include <vulkan/vulkan.h>
 
 #if WIVRN_FEATURE_STEAMVR_LIGHTHOUSE
+#include "lh_known_devices.h"
 #include "steamvr_lh_interface.h"
 #endif
 
@@ -155,17 +155,13 @@ wivrn::wivrn_session::wivrn_session(std::unique_ptr<wivrn_connection> connection
 		if (conf.lh_max_extrapolation.has_value())
 			setenv("LH_MAX_EXTRAPOLATION_MS", std::format("{}", *conf.lh_max_extrapolation).c_str(), true);
 
-		if (not conf.lh_hotplug_trackers.empty())
+		if (const char * home = std::getenv("HOME"))
 		{
-			std::string serials;
-			for (const auto & serial: conf.lh_hotplug_trackers)
-			{
-				// the driver reports serials in upper case
-				for (char c: serial)
-					serials += std::toupper(static_cast<unsigned char>(c));
-				serials += ',';
-			}
-			setenv("LH_HOTPLUG_TRACKERS", serials.c_str(), true);
+			// the same Steam folder the driver uses
+			const auto devices = lh_hotplug_list(std::filesystem::path(home) / ".steam/root/config/lighthouse",
+			                                     conf.lh_hotplug_trackers,
+			                                     conf.lh_hotplug_exclude);
+			setenv("LH_HOTPLUG_TRACKERS", devices.c_str(), true);
 		}
 
 		U_LOG_W("=====================");
@@ -178,27 +174,39 @@ wivrn::wivrn_session::wivrn_session(std::unique_ptr<wivrn_connection> connection
 			for (int i = original_count; i < static_xdev_count; i++)
 			{
 				auto lhdev = static_xdevs[i];
+				// A switched off controller must not take a hand, it gets it when it appears.
+				const bool connected = steamvr_lh_device_connected(lhdev, 3 * U_TIME_1S_IN_NS);
 				switch (lhdev->device_type)
 				{
 					case XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER:
+						lh_hands[0].push_back(i);
+						if (not connected)
+							break;
 						roles.left = i;
 						static_roles.hand_tracking.unobstructed.left = nullptr;
 						static_roles.hand_tracking.conforming.left = lhdev;
 						break;
 					case XRT_DEVICE_TYPE_RIGHT_HAND_CONTROLLER:
+						lh_hands[1].push_back(i);
+						if (not connected)
+							break;
 						roles.right = i;
 						static_roles.hand_tracking.unobstructed.right = nullptr;
 						static_roles.hand_tracking.conforming.right = lhdev;
 						break;
 					case XRT_DEVICE_TYPE_ANY_HAND_CONTROLLER:
+						if (not connected)
+							break;
 						if (roles.left == left_controller_index)
 						{
+							lh_hands[0].push_back(i);
 							roles.left = i;
 							static_roles.hand_tracking.unobstructed.left = nullptr;
 							static_roles.hand_tracking.conforming.left = lhdev;
 						}
 						else if (roles.right == right_controller_index)
 						{
+							lh_hands[1].push_back(i);
 							roles.right = i;
 							static_roles.hand_tracking.unobstructed.right = nullptr;
 							static_roles.hand_tracking.conforming.right = lhdev;
@@ -620,57 +628,56 @@ void wivrn_session::operator()(const from_headset::tracking & tracking)
 			uinput_handler->destroy_gamepad();
 	}
 
-	auto left = (roles.left == -1 || roles.left == left_controller_index || roles.left == left_hand_interaction_index) ? get_name(tracking.interaction_profiles[0]) : XRT_DEVICE_INVALID;
-	auto right = (roles.right == -1 || roles.right == right_controller_index || roles.right == right_hand_interaction_index) ? get_name(tracking.interaction_profiles[1]) : XRT_DEVICE_INVALID;
-	if (left != roles.left_profile or right != roles.right_profile)
+	// Which device holds a hand, and its profile: a switched on Lighthouse controller
+	// first, else what the headset reports.
+	auto holder = [&](size_t hand, [[maybe_unused]] int32_t current, interaction_profile reported, int32_t controller, int32_t hand_interaction) -> std::pair<int32_t, xrt_device_name> {
+#if WIVRN_FEATURE_STEAMVR_LIGHTHOUSE
+		for (int32_t i: lh_hands[hand])
+		{
+			// Lighthouse devices can go quiet for seconds: slower to let go of a hand than to take it.
+			if (steamvr_lh_device_connected(static_xdevs[i], (i == current ? 10 : 3) * U_TIME_1S_IN_NS))
+				return {i, static_xdevs[i]->name};
+		}
+#endif
+		const auto name = get_name(reported);
+		if (name == XRT_DEVICE_EXT_HAND_INTERACTION)
+			return {hand_interaction, name};
+		if (name != XRT_DEVICE_INVALID)
+			return {controller, name};
+		return {-1, name};
+	};
+	const auto [left, left_profile] = holder(0, roles.left, tracking.interaction_profiles[0], left_controller_index, left_hand_interaction_index);
+	const auto [right, right_profile] = holder(1, roles.right, tracking.interaction_profiles[1], right_controller_index, right_hand_interaction_index);
+
+	if (left != roles.left or left_profile != roles.left_profile or right != roles.right or right_profile != roles.right_profile)
 	{
 		U_LOG_I("Updating interaction profiles: from \n"
 		        "\t%s (left)  to %s\n"
 		        "\t%s (right) to %s\n",
 		        std::string(magic_enum::enum_name(roles.left_profile)).c_str(),
-		        std::string(magic_enum::enum_name(left)).c_str(),
+		        std::string(magic_enum::enum_name(left_profile)).c_str(),
 		        std::string(magic_enum::enum_name(roles.right_profile)).c_str(),
-		        std::string(magic_enum::enum_name(right)).c_str());
+		        std::string(magic_enum::enum_name(right_profile)).c_str());
 		std::lock_guard lock(roles_mutex);
 
-		// don't change role when hand from other driver is used
-		if (roles.left == -1 || roles.left == left_hand_interaction_index || roles.left == left_controller_index)
+		if (left != roles.left or left_profile != roles.left_profile)
 		{
-			if (left == XRT_DEVICE_EXT_HAND_INTERACTION)
-			{
-				left_hand_interaction.reset_history();
-				roles.left = left_hand_interaction_index;
-			}
-			else if (left != XRT_DEVICE_INVALID)
-			{
+			if (left == left_controller_index)
 				left_controller.reset_history();
-				roles.left = left_controller_index;
-			}
-			else
-			{
-				roles.left = -1;
-			}
+			else if (left == left_hand_interaction_index)
+				left_hand_interaction.reset_history();
 		}
-		roles.left_profile = left;
-
-		if (roles.right == -1 || roles.right == right_hand_interaction_index || roles.right == right_controller_index)
+		if (right != roles.right or right_profile != roles.right_profile)
 		{
-			if (right == XRT_DEVICE_EXT_HAND_INTERACTION)
-			{
-				right_hand_interaction.reset_history();
-				roles.right = right_hand_interaction_index;
-			}
-			else if (right != XRT_DEVICE_INVALID)
-			{
+			if (right == right_controller_index)
 				right_controller.reset_history();
-				roles.right = right_controller_index;
-			}
-			else
-			{
-				roles.right = -1;
-			}
+			else if (right == right_hand_interaction_index)
+				right_hand_interaction.reset_history();
 		}
-		roles.right_profile = right;
+		roles.left = left;
+		roles.left_profile = left_profile;
+		roles.right = right;
+		roles.right_profile = right_profile;
 
 		++roles.generation_id;
 	}
