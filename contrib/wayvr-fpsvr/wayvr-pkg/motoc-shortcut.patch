@@ -1,0 +1,1160 @@
+diff --git a/wayvr/src/assets/gui/motoc.xml b/wayvr/src/assets/gui/motoc.xml
+new file mode 100644
+index 0000000..b8e98ab
+--- /dev/null
++++ b/wayvr/src/assets/gui/motoc.xml
+@@ -0,0 +1,11 @@
++<layout version="2">
++  <elements>
++    <rectangle
++      width="640" height="320" padding="24"
++      flex_direction="column" align_items="center" justify_content="center" gap="12"
++      color="background" border_color="outline" border="2" round="8">
++      <label id="label_big" color="primary" weight="bold" size="120" />
++      <label id="label_text" color="on_background" wrap="1" size="28" align="center" />
++    </rectangle>
++  </elements>
++</layout>
+diff --git a/wayvr/src/backend/openxr/input.rs b/wayvr/src/backend/openxr/input.rs
+index c92336b..7e5668c 100644
+--- a/wayvr/src/backend/openxr/input.rs
++++ b/wayvr/src/backend/openxr/input.rs
+@@ -36,6 +36,8 @@ pub(super) struct OpenXrInputSource {
+     physical_inputs: Vec<PhysicalInput>,
+     pointers: [OpenXrPointer; 2],
+     handsfree_pointer: OpenXrPointer,
++    /// Left and right A, raw, for the Motoc calibration shortcut.
++    a_clicks: [xr::Action<bool>; 2],
+     head: OpenXrPointer,
+ }
+ 
+@@ -268,6 +270,11 @@ impl OpenXrInputSource {
+         let mut fallback_source = OpenXrHandSource::new(&mut action_set, "handsfree")?;
+         let mut head_source = OpenXrHandSource::new(&mut action_set, "head")?;
+ 
++        let a_clicks = [
++            action_set.create_action::<bool>("motoc_a_left", "Left A (Motoc shortcut)", &[])?,
++            action_set.create_action::<bool>("motoc_a_right", "Right A (Motoc shortcut)", &[])?,
++        ];
++
+         let profiles = load_xr_input_profiles();
+         let (physical_inputs, physical_input_map) =
+             create_physical_inputs(&action_set, &xr.instance, &profiles)?;
+@@ -284,11 +291,13 @@ impl OpenXrInputSource {
+             &profiles,
+             &physical_inputs,
+             &physical_input_map,
++            &a_clicks,
+         );
+ 
+         xr.session.attach_action_sets(&[&action_set])?;
+ 
+         Ok(Self {
++            a_clicks,
+             action_set,
+             physical_inputs,
+             pointers: [
+@@ -300,6 +309,15 @@ impl OpenXrInputSource {
+         })
+     }
+ 
++    /// Whether left and right A are down. A controller that is off reads as not.
++    pub fn a_buttons(&self, xr: &XrState) -> [bool; 2] {
++        self.a_clicks.each_ref().map(|action| {
++            action
++                .state(&xr.session, xr::Path::NULL)
++                .is_ok_and(|state| state.is_active && state.current_state)
++        })
++    }
++
+     pub fn haptics(&self, xr: &XrState, hand: usize, haptics: &Haptics) {
+         let action = &self.pointers[hand].source.haptics;
+ 
+@@ -991,7 +1009,13 @@ fn suggest_bindings(
+     profiles: &[OpenXrInputProfile],
+     physical_inputs: &[PhysicalInput],
+     physical_input_map: &PhysicalInputMap,
++    a_clicks: &[xr::Action<bool>; 2],
+ ) {
++    const INDEX: &str = "/interaction_profiles/valve/index_controller";
++    if !profiles.iter().any(|p| p.profile == INDEX) {
++        log::warn!("No Index controller profile: the Motoc shortcut cannot see the A buttons");
++    }
++
+     for (profile_index, profile) in profiles.iter().enumerate() {
+         log::debug!("Loading profile {}", profile.profile);
+ 
+@@ -1120,6 +1144,14 @@ fn suggest_bindings(
+             }
+         }
+ 
++        if profile.profile == INDEX {
++            for (action, side) in a_clicks.iter().zip(["left", "right"]) {
++                if let Some(path) = to_path(&format!("/user/hand/{side}/input/a/click"), instance) {
++                    bindings.push(xr::Binding::new(action, path));
++                }
++            }
++        }
++
+         let profile_name = profile
+             .profile
+             .strip_prefix("/interaction_profiles/")
+diff --git a/wayvr/src/backend/openxr/mod.rs b/wayvr/src/backend/openxr/mod.rs
+index ac1cbeb..df66f6c 100644
+--- a/wayvr/src/backend/openxr/mod.rs
++++ b/wayvr/src/backend/openxr/mod.rs
+@@ -41,6 +41,8 @@ use crate::{
+     },
+ };
+ 
++use crate::subsystem::motoc_shortcut::MotocShortcut;
++
+ mod blocker;
+ mod helpers;
+ mod input;
+@@ -166,6 +168,7 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
+     ];
+ 
+     let mut input_source = input::OpenXrInputSource::new(&xr_state)?;
++    let mut motoc_shortcut = MotocShortcut::load();
+ 
+     let mut session_running = false;
+     let mut event_storage = xr::EventDataBuffer::new();
+@@ -324,6 +327,10 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
+         input_source.update(&xr_state, &mut app)?;
+         app.input_state.post_update(&app.session);
+ 
++        if let Some(ref mut shortcut) = motoc_shortcut {
++            shortcut.update(&mut app, input_source.a_buttons(&xr_state));
++        }
++
+         if let Some(ref mut blocker) = blocker {
+             blocker.update(&mut app);
+         }
+diff --git a/wayvr/src/subsystem/mod.rs b/wayvr/src/subsystem/mod.rs
+index c1fb5b1..9ab0f62 100644
+--- a/wayvr/src/subsystem/mod.rs
++++ b/wayvr/src/subsystem/mod.rs
+@@ -16,3 +16,6 @@ pub mod osc;
+ #[cfg(feature = "openxr")]
+ #[cfg(feature = "feat-monado-metrics")]
+ pub mod monado_metrics;
++
++#[cfg(feature = "openxr")]
++pub mod motoc_shortcut;
+diff --git a/wayvr/src/subsystem/motoc_shortcut/mod.rs b/wayvr/src/subsystem/motoc_shortcut/mod.rs
+new file mode 100644
+index 0000000..88a69fc
+--- /dev/null
++++ b/wayvr/src/subsystem/motoc_shortcut/mod.rs
+@@ -0,0 +1,219 @@
++//! Hold both Index A buttons to run `motoc calibrate`, with a panel in front of your face.
++//! Off unless `motoc-shortcut.json` exists in the `WayVR` config folder.
++
++pub mod run;
++pub mod sound;
++pub mod state;
++
++use std::{any::Any, fs, io::ErrorKind, sync::Arc, time::Instant};
++
++use anyhow::Context;
++use glam::{Affine3A, Quat, Vec3, vec3};
++use wlx_common::{
++    audio::AudioSample,
++    config_io,
++    windowing::{OverlayWindowState, Positioning},
++};
++
++use crate::{
++    backend::task::{ModifyPanelCommand, OverlayTask, SpawnPos, TaskType},
++    gui::panel::{GuiPanel, NewGuiPanelParams, apply_custom_command},
++    state::AppState,
++    windowing::{
++        OverlaySelector, PIXELS_TO_METERS, Z_ORDER_TOAST, window::OverlayWindowConfig,
++    },
++};
++
++use run::{Config, Job};
++use sound::Cue;
++use state::{Event, Phase};
++
++const NAME: &str = "motoc";
++const MOVE: &str = "Move your head in figure eights: turn and tilt it widely, about 20 seconds";
++
++pub struct MotocShortcut {
++    config: Config,
++    phase: Phase,
++    job: Option<Job>,
++    last: [bool; 2],
++    seen: Instant,
++}
++
++impl MotocShortcut {
++    pub fn load() -> Option<Self> {
++        let path = config_io::get_config_root().join("motoc-shortcut.json");
++        let text = match fs::read_to_string(&path) {
++            Ok(text) => text,
++            Err(e) if e.kind() == ErrorKind::NotFound => {
++                log::info!("Motoc shortcut off: no {}", path.display());
++                return None;
++            }
++            Err(e) => {
++                log::warn!("Motoc shortcut off: {}: {e}", path.display());
++                return None;
++            }
++        };
++        match serde_json::from_str::<Config>(&text) {
++            Ok(config) => {
++                log::info!("Motoc shortcut on: {config:?}");
++                Some(Self {
++                    config,
++                    phase: Phase::Idle,
++                    job: None,
++                    last: [false; 2],
++                    seen: Instant::now(),
++                })
++            }
++            Err(e) => {
++                log::warn!("Motoc shortcut off: {}: {e}", path.display());
++                None
++            }
++        }
++    }
++
++    /// Once a frame, with whether the left and right A buttons are down.
++    pub fn update(&mut self, app: &mut AppState, a: [bool; 2]) {
++        if a != self.last {
++            self.last = a;
++            log::info!("motoc shortcut: left={} right={}", a[0], a[1]);
++        }
++        let now = Instant::now();
++
++        if let Some(result) = self.job.as_mut().and_then(Job::poll) {
++            self.job = None;
++            self.phase.finished(now);
++            self.show_result(app, result);
++        }
++
++        // not called while the headset draws nothing, e.g. taken off
++        let gap = now.duration_since(std::mem::replace(&mut self.seen, now));
++        let event = match self.phase.paused(now, gap) {
++            Event::None => self.phase.tick(now, a[0], a[1]),
++            event => event,
++        };
++        if !matches!(event, Event::None | Event::Counting(_) | Event::Elapsed(_)) {
++            log::info!("motoc shortcut: {event:?}");
++        }
++        match event {
++            Event::None => {}
++            Event::HoldStarted => show(app, "A + A", "Keep holding to calibrate"),
++            Event::HoldAborted | Event::Hide => hide(app),
++            Event::Counting(n) => {
++                play(app, Cue::Tick(n));
++                show(
++                    app,
++                    &n.to_string(),
++                    "Tuck the right controller into the strap. Cancel: hold left A alone",
++                );
++            }
++            Event::Cancelled => {
++                play(app, Cue::Cancelled);
++                show(app, "✕", "Calibration cancelled");
++            }
++            Event::Run => match Job::start(&self.config) {
++                Ok(job) => {
++                    self.job = Some(job);
++                    play(app, Cue::Go);
++                    show(app, "…", MOVE);
++                }
++                Err(error) => {
++                    self.phase.finished(now);
++                    self.show_result(app, Err(error));
++                }
++            },
++            Event::Elapsed(n) => show(app, &format!("{n} s"), MOVE),
++        }
++    }
++
++    fn show_result(&self, app: &mut AppState, result: Result<(), String>) {
++        log::info!("motoc shortcut result: {result:?}");
++        let dry = if self.config.dry_run {
++            "Dry run: "
++        } else {
++            ""
++        };
++        match result {
++            Ok(()) => {
++                play(app, Cue::Success);
++                show(app, "✓", &format!("{dry}Calibration done"));
++            }
++            Err(error) => {
++                play(app, Cue::Failure);
++                show(app, "✕", &format!("{dry}Calibration failed: {error}"));
++            }
++        }
++    }
++}
++
++fn play(app: &mut AppState, cue: Cue) {
++    if let Some(sample) = AudioSample::mono(sound::RATE, sound::samples(cue)) {
++        app.audio.play_raw_sample(&sample);
++    }
++}
++
++fn selector() -> OverlaySelector {
++    OverlaySelector::Name(Arc::from(NAME))
++}
++
++fn show(app: &mut AppState, big: &str, text: &str) {
++    let (big, text) = (big.to_owned(), text.to_owned());
++    // does nothing if the panel is up already
++    app.tasks.enqueue(TaskType::Overlay(OverlayTask::Spawn(
++        selector(),
++        SpawnPos::Fixed,
++        Box::new(|app| {
++            create(app)
++                .inspect_err(|e| log::error!("Could not create the motoc panel: {e:?}"))
++                .ok()
++        }),
++    )));
++    app.tasks.enqueue(TaskType::Overlay(OverlayTask::Modify(
++        selector(),
++        Box::new(move |app, window| {
++            let backend: &mut dyn Any = window.backend.as_mut();
++            let Some(panel) = backend.downcast_mut::<GuiPanel<()>>() else {
++                return;
++            };
++            for (id, value) in [("label_big", big), ("label_text", text)] {
++                if let Err(e) =
++                    apply_custom_command(panel, app, id, &ModifyPanelCommand::SetText(value))
++                {
++                    log::warn!("Could not update the motoc panel: {e:?}");
++                }
++            }
++        }),
++    )));
++}
++
++fn hide(app: &mut AppState) {
++    app.tasks
++        .enqueue(TaskType::Overlay(OverlayTask::Drop(selector())));
++}
++
++fn create(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {
++    let mut panel = GuiPanel::new_from_template(
++        app,
++        "gui/motoc.xml",
++        (),
++        NewGuiPanelParams::default(),
++    )?;
++    panel.update_layout(app).context("layout update failed")?;
++
++    Ok(OverlayWindowConfig {
++        name: Arc::from(NAME),
++        default_state: OverlayWindowState {
++            positioning: Positioning::FollowHead { lerp: 1.0 },
++            transform: Affine3A::from_scale_rotation_translation(
++                Vec3::ONE * panel.layout.content_size.x * PIXELS_TO_METERS,
++                Quat::IDENTITY,
++                vec3(0.0, 0.0, -0.7),
++            ),
++            block_input: false,
++            ..OverlayWindowState::default()
++        },
++        global: true,
++        z_order: Z_ORDER_TOAST,
++        show_on_spawn: true,
++        ..OverlayWindowConfig::from_backend(Box::new(panel))
++    })
++}
+diff --git a/wayvr/src/subsystem/motoc_shortcut/run.rs b/wayvr/src/subsystem/motoc_shortcut/run.rs
+new file mode 100644
+index 0000000..039e510
+--- /dev/null
++++ b/wayvr/src/subsystem/motoc_shortcut/run.rs
+@@ -0,0 +1,365 @@
++//! Runs `motoc calibrate` and says whether it really worked: Motoc exits 0 on most failures.
++
++use std::{
++    fs::{self, File},
++    io::ErrorKind,
++    path::{Path, PathBuf},
++    process::{Child, Command, Stdio},
++    time::{Duration, Instant},
++};
++
++use serde::Deserialize;
++
++const LIMIT: Duration = Duration::from_secs(90);
++const RESTORE_LIMIT: Duration = Duration::from_secs(8);
++const DRY_RUN: Duration = Duration::from_secs(5);
++
++#[derive(Debug, Clone, Deserialize)]
++pub struct Config {
++    pub src: String,
++    pub dst: String,
++    #[serde(default)]
++    pub dry_run: bool,
++}
++
++/// Success only if Motoc's log shows a usable offset that was saved.
++pub fn judge(log: &str) -> Result<(), String> {
++    let offset = log
++        .lines()
++        .find(|line| line.contains("Calibration done. Offset:"));
++    let still = log.contains("with 0 delta samples") || offset.is_some_and(|l| l.contains("NaN"));
++    if offset.is_some() && log.contains("Saved calibration.") && !still {
++        return Ok(());
++    }
++    // followed by advice lines that are errors too
++    if log.contains("Monado is not reachable.") {
++        return Err("Monado is not reachable.".into());
++    }
++    let complaint = log
++        .lines()
++        .rev()
++        .filter_map(|line| line.split_once("] "))
++        .find(|(head, _)| head.contains(" ERROR ") || head.contains(" WARN "));
++    Err(match complaint {
++        Some((_, text)) => text.into(),
++        None if still => "You did not move enough".into(),
++        None => "Motoc stopped without a result".into(),
++    })
++}
++
++enum Stage {
++    Dry(Instant),
++    Calibrating(Child),
++    /// Putting the previous offset back after a failure.
++    Restoring(Child, String),
++}
++
++pub struct Job {
++    stage: Stage,
++    program: PathBuf,
++    log: PathBuf,
++    profile: PathBuf,
++    backup: Option<PathBuf>,
++    deadline: Instant,
++}
++
++impl Job {
++    pub fn start(config: &Config) -> Result<Self, String> {
++        let config_dir = std::env::var_os("XDG_CONFIG_HOME")
++            .map(PathBuf::from)
++            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
++            .ok_or("no home folder")?;
++        let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
++            .map_or_else(std::env::temp_dir, PathBuf::from);
++        Self::start_with(Path::new("motoc"), &config_dir, &runtime_dir, config)
++    }
++
++    pub fn start_with(
++        program: &Path,
++        config_dir: &Path,
++        runtime_dir: &Path,
++        config: &Config,
++    ) -> Result<Self, String> {
++        let profile = config_dir.join("motoc/last.json");
++        let log = runtime_dir.join("wayvr-motoc.log");
++        let mut job = Self {
++            stage: Stage::Dry(Instant::now() + DRY_RUN),
++            program: program.into(),
++            log,
++            profile,
++            backup: None,
++            deadline: Instant::now() + LIMIT,
++        };
++        if config.dry_run {
++            return Ok(job);
++        }
++
++        if job.profile.exists() {
++            let backup = job.profile.with_file_name("last.json.before-shortcut");
++            fs::copy(&job.profile, &backup)
++                .map_err(|e| format!("could not back up the old calibration: {e}"))?;
++            job.backup = Some(backup);
++        }
++        let file = File::create(&job.log).map_err(|e| format!("could not write the log: {e}"))?;
++        let args = ["calibrate", "--src", &config.src, "--dst", &config.dst];
++        job.stage = Stage::Calibrating(job.spawn(&args, file)?);
++        Ok(job)
++    }
++
++    fn spawn(&self, args: &[&str], log: File) -> Result<Child, String> {
++        let errors = log.try_clone().map_err(|e| e.to_string())?;
++        Command::new(&self.program)
++            .args(args)
++            .env("RUST_LOG", "info")
++            .stdin(Stdio::null())
++            .stdout(log)
++            .stderr(errors)
++            .spawn()
++            .map_err(|e| match e.kind() {
++                ErrorKind::NotFound => "motoc is not installed".into(),
++                _ => format!("could not start motoc: {e}"),
++            })
++    }
++
++    /// None while running.
++    pub fn poll(&mut self) -> Option<Result<(), String>> {
++        let late = Instant::now() >= self.deadline;
++        match &mut self.stage {
++            Stage::Dry(until) => (Instant::now() >= *until).then_some(Ok(())),
++            Stage::Calibrating(child) => {
++                let outcome = match child.try_wait() {
++                    Ok(None) if !late => return None,
++                    Ok(None) => {
++                        stop(child);
++                        Err("Timed out. Is the controller on and tracked?".into())
++                    }
++                    Ok(Some(_)) => judge(&fs::read_to_string(&self.log).unwrap_or_default()),
++                    Err(e) => {
++                        stop(child);
++                        Err(format!("lost motoc: {e}"))
++                    }
++                };
++                match outcome {
++                    Ok(()) => Some(Ok(())),
++                    Err(error) => self.restore(error),
++                }
++            }
++            Stage::Restoring(child, error) => {
++                if matches!(child.try_wait(), Ok(None)) {
++                    if !late {
++                        return None;
++                    }
++                    stop(child);
++                }
++                Some(Err(error.clone()))
++            }
++        }
++    }
++
++    /// Motoc may have reset the offset or saved an unusable one: bring back the old profile.
++    fn restore(&mut self, error: String) -> Option<Result<(), String>> {
++        let Some(backup) = &self.backup else {
++            // there was no calibration before, so leave none behind
++            let _ = fs::remove_file(&self.profile);
++            return Some(Err(error));
++        };
++        if let Err(e) = fs::copy(backup, &self.profile) {
++            return Some(Err(format!("{error}. Old calibration not restored: {e}")));
++        }
++        let started = File::options()
++            .append(true)
++            .open(&self.log)
++            .map_err(|e| e.to_string())
++            .and_then(|log| self.spawn(&["continue", "--profile", "last"], log));
++        match started {
++            Ok(child) => {
++                self.stage = Stage::Restoring(child, error);
++                self.deadline = Instant::now() + RESTORE_LIMIT;
++                None
++            }
++            Err(e) => Some(Err(format!(
++                "{error}. Old calibration restored but not applied ({e}): reconnect the headset"
++            ))),
++        }
++    }
++}
++
++fn stop(child: &mut Child) {
++    let _ = child.kill();
++    let _ = child.wait();
++}
++
++impl Drop for Job {
++    fn drop(&mut self) {
++        // WayVR is quitting mid run: bring the old calibration back on the way out.
++        // The `motoc continue` this starts is left to finish by itself.
++        // A job that ended well is still `Calibrating`, so ask the log.
++        if let Stage::Calibrating(child) = &mut self.stage {
++            stop(child);
++            if judge(&fs::read_to_string(&self.log).unwrap_or_default()).is_err() {
++                let _ = self.restore(String::new());
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use std::os::unix::fs::PermissionsExt;
++
++    use super::*;
++
++    const OK: &str = "[2026-01-01T00:00:00Z INFO  libmotoc::calibrator::sampled] Got 500 samples with 900 delta samples.\n\
++[2026-01-01T00:00:00Z INFO  libmotoc::calibrator::sampled] Calibration done. Offset: (X: 0.10, Y: 0.00, Z: 0.20 | Yaw: 1.00, Pitch: 0.00, Roll: 0.00)\n\
++[2026-01-01T00:00:00Z INFO  libmotoc::calibrator::sampled] Saved calibration. Use `motoc continue` on next startup to use this.\n";
++
++    #[test]
++    fn judges_success() {
++        assert_eq!(judge(OK), Ok(()));
++    }
++
++    #[test]
++    fn judges_failures() {
++        let missing = "[t ERROR motoc] dst: no such device: LHR-X\n";
++        assert_eq!(judge(missing), Err("dst: no such device: LHR-X".into()));
++
++        let unreachable = "[t ERROR motoc] Monado is not reachable.\n[t ERROR motoc] Want to wait until Monado is available?\n[t ERROR motoc] Try: motoc --wait calibrate\n";
++        assert_eq!(judge(unreachable), Err("Monado is not reachable.".into()));
++
++        let still = OK.replace("900 delta", "0 delta");
++        assert_eq!(judge(&still), Err("You did not move enough".into()));
++
++        let nan = OK.replace("X: 0.10", "X: NaN");
++        assert_eq!(judge(&nan), Err("You did not move enough".into()));
++
++        let unsaved = OK.replace(
++            "INFO  libmotoc::calibrator::sampled] Saved calibration. Use `motoc continue` on next startup to use this.",
++            "WARN  libmotoc::calibrator::sampled] Could not save calibration: denied",
++        );
++        assert_eq!(judge(&unsaved), Err("Could not save calibration: denied".into()));
++
++        assert_eq!(judge(""), Err("Motoc stopped without a result".into()));
++    }
++
++    struct Dirs {
++        root: PathBuf,
++    }
++
++    impl Dirs {
++        fn new(name: &str, script: &str) -> Self {
++            let root = std::env::temp_dir().join(format!("wayvr-motoc-{name}-{}", std::process::id()));
++            let _ = fs::remove_dir_all(&root);
++            fs::create_dir_all(root.join("motoc")).unwrap();
++            let program = root.join("fake-motoc");
++            let args = root.join("args");
++            fs::write(&program, format!("#!/bin/sh\necho \"$@\" >> '{}'\n{script}\n", args.display())).unwrap();
++            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
++            fs::write(root.join("motoc/last.json"), "good").unwrap();
++            Self { root }
++        }
++
++        fn start(&self, program: &str, dry_run: bool) -> Result<Job, String> {
++            let config = Config {
++                src: "WiVRn HMD".into(),
++                dst: "LHR-X".into(),
++                dry_run,
++            };
++            Job::start_with(&self.root.join(program), &self.root, &self.root, &config)
++        }
++
++        fn read(&self, file: &str) -> String {
++            fs::read_to_string(self.root.join(file)).unwrap_or_default()
++        }
++    }
++
++    impl Drop for Dirs {
++        fn drop(&mut self) {
++            let _ = fs::remove_dir_all(&self.root);
++        }
++    }
++
++    fn wait(job: &mut Job) -> Result<(), String> {
++        let start = Instant::now();
++        loop {
++            if let Some(result) = job.poll() {
++                return result;
++            }
++            assert!(start.elapsed() < Duration::from_secs(20), "job never ended");
++            std::thread::sleep(Duration::from_millis(10));
++        }
++    }
++
++    #[test]
++    fn job_restores_profile_on_failure() {
++        let script = "if [ \"$1\" = calibrate ]; then printf bad > \"$(dirname \"$0\")/motoc/last.json\"; echo '[t ERROR motoc] boom' >&2; fi";
++        let dirs = Dirs::new("fail", script);
++        let mut job = dirs.start("fake-motoc", false).unwrap();
++        assert_eq!(wait(&mut job), Err("boom".into()));
++        assert_eq!(dirs.read("motoc/last.json"), "good");
++        assert_eq!(
++            dirs.read("args"),
++            "calibrate --src WiVRn HMD --dst LHR-X\ncontinue --profile last\n"
++        );
++    }
++
++    #[test]
++    fn says_when_the_old_profile_could_not_be_applied() {
++        // removes itself, so `continue` cannot start
++        let script = "echo '[t ERROR motoc] boom'; rm \"$0\"";
++        let dirs = Dirs::new("noapply", script);
++        let mut job = dirs.start("fake-motoc", false).unwrap();
++        let error = wait(&mut job).unwrap_err();
++        assert!(error.starts_with("boom. Old calibration restored but not applied"), "{error}");
++        assert_eq!(dirs.read("motoc/last.json"), "good");
++    }
++
++    #[test]
++    fn quitting_during_a_run_restores_the_profile() {
++        let script = "if [ \"$1\" = calibrate ]; then printf bad > \"$(dirname \"$0\")/motoc/last.json\"; exec sleep 30; fi";
++        let dirs = Dirs::new("quit", script);
++        let job = dirs.start("fake-motoc", false).unwrap();
++        let start = Instant::now();
++        while dirs.read("motoc/last.json") != "bad" {
++            assert!(start.elapsed() < Duration::from_secs(10));
++            std::thread::sleep(Duration::from_millis(10));
++        }
++        drop(job);
++        assert_eq!(dirs.read("motoc/last.json"), "good");
++        while !dirs.read("args").ends_with("continue --profile last\n") {
++            assert!(start.elapsed() < Duration::from_secs(10), "{}", dirs.read("args"));
++            std::thread::sleep(Duration::from_millis(10));
++        }
++    }
++
++    #[test]
++    fn job_keeps_the_new_profile_on_success() {
++        let script = format!(
++            "printf new > \"$(dirname \"$0\")/motoc/last.json\"\ncat <<'LOG'\n{OK}LOG"
++        );
++        let dirs = Dirs::new("ok", &script);
++        let mut job = dirs.start("fake-motoc", false).unwrap();
++        assert_eq!(wait(&mut job), Ok(()));
++        assert_eq!(dirs.read("motoc/last.json"), "new");
++        assert_eq!(dirs.read("motoc/last.json.before-shortcut"), "good");
++        assert_eq!(dirs.read("args"), "calibrate --src WiVRn HMD --dst LHR-X\n");
++        // the finished job is thrown away: that must not undo the calibration
++        drop(job);
++        std::thread::sleep(Duration::from_millis(300));
++        assert_eq!(dirs.read("motoc/last.json"), "new");
++        assert_eq!(dirs.read("args"), "calibrate --src WiVRn HMD --dst LHR-X\n");
++    }
++
++    #[test]
++    fn missing_motoc_and_dry_run_touch_nothing() {
++        let dirs = Dirs::new("none", "");
++        assert_eq!(
++            dirs.start("not-there", false).err(),
++            Some("motoc is not installed".into())
++        );
++        let _ = fs::remove_file(dirs.root.join("motoc/last.json.before-shortcut"));
++        let mut job = dirs.start("fake-motoc", true).unwrap();
++        assert!(job.poll().is_none());
++        assert_eq!(dirs.read("args"), "");
++        assert_eq!(dirs.read("motoc/last.json.before-shortcut"), "");
++    }
++}
+diff --git a/wayvr/src/subsystem/motoc_shortcut/sound.rs b/wayvr/src/subsystem/motoc_shortcut/sound.rs
+new file mode 100644
+index 0000000..dc88caa
+--- /dev/null
++++ b/wayvr/src/subsystem/motoc_shortcut/sound.rs
+@@ -0,0 +1,58 @@
++//! Beeps, so the countdown and the result can be followed without looking.
++
++pub const RATE: u32 = 48_000;
++
++#[derive(Debug, Clone, Copy)]
++pub enum Cue {
++    /// One countdown second, with the seconds left.
++    Tick(u32),
++    Go,
++    Success,
++    Failure,
++    Cancelled,
++}
++
++pub fn samples(cue: Cue) -> Vec<f32> {
++    // (pitch in Hz, seconds)
++    let notes: &[(f32, f32)] = match cue {
++        Cue::Tick(left) if left > 3 => &[(660.0, 0.12)],
++        Cue::Tick(_) => &[(880.0, 0.12)],
++        Cue::Go => &[(1320.0, 0.5)],
++        Cue::Success => &[(523.0, 0.15), (659.0, 0.15), (784.0, 0.15), (1047.0, 0.4)],
++        Cue::Failure => &[(330.0, 0.3), (220.0, 0.5)],
++        Cue::Cancelled => &[(440.0, 0.12), (330.0, 0.2)],
++    };
++    let fade = RATE as f32 * 0.01;
++    notes
++        .iter()
++        .flat_map(|&(pitch, seconds)| {
++            let count = (seconds * RATE as f32) as usize;
++            (0..count).map(move |i| {
++                // ramp both ends so notes do not click
++                let edge = (i.min(count - 1 - i) as f32 / fade).min(1.0);
++                let angle = std::f32::consts::TAU * pitch * i as f32 / RATE as f32;
++                0.3 * edge * angle.sin()
++            })
++        })
++        .collect()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn every_cue_is_audible_quiet_enough_and_its_own() {
++        let cues = [Cue::Tick(8), Cue::Tick(3), Cue::Go, Cue::Success, Cue::Failure, Cue::Cancelled];
++        let sounds: Vec<_> = cues.into_iter().map(samples).collect();
++        for (i, sound) in sounds.iter().enumerate() {
++            let peak = sound.iter().fold(0.0f32, |max, s| max.max(s.abs()));
++            assert!(peak > 0.1 && peak <= 0.4, "{:?}: {peak}", cues[i]);
++            // starts and ends at silence, so it does not click
++            assert!(sound[0].abs() < 0.01 && sound[sound.len() - 1].abs() < 0.01);
++            assert!(!sounds[..i].contains(sound), "{:?} repeats another", cues[i]);
++        }
++        // a tick must be over before the next one
++        assert!(sounds[0].len() < RATE as usize / 2);
++    }
++}
+diff --git a/wayvr/src/subsystem/motoc_shortcut/state.rs b/wayvr/src/subsystem/motoc_shortcut/state.rs
+new file mode 100644
+index 0000000..3cacf6b
+--- /dev/null
++++ b/wayvr/src/subsystem/motoc_shortcut/state.rs
+@@ -0,0 +1,328 @@
++//! When the A button chord starts, counts down, cancels and ends. No I/O: time is passed in.
++
++use std::time::{Duration, Instant};
++
++const HINT: Duration = Duration::from_secs(1);
++const HOLD: Duration = Duration::from_secs(5);
++const COUNTDOWN: Duration = Duration::from_secs(10);
++const CANCEL: Duration = Duration::from_secs(2);
++const RESULT: Duration = Duration::from_secs(8);
++const PAUSE: Duration = Duration::from_secs(2);
++
++#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
++pub enum Phase {
++    #[default]
++    Idle,
++    Holding {
++        since: Instant,
++        hinted: bool,
++    },
++    Countdown {
++        end: Instant,
++        shown: u32,
++        released: bool,
++        cancel_from: Option<Instant>,
++    },
++    Running {
++        since: Instant,
++        shown: u32,
++    },
++    Result(Instant),
++    /// Both buttons have to be let go before another hold counts.
++    Release,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Event {
++    None,
++    HoldStarted,
++    HoldAborted,
++    Counting(u32),
++    Cancelled,
++    Run,
++    Elapsed(u32),
++    Hide,
++}
++
++impl Phase {
++    pub fn tick(&mut self, now: Instant, left_a: bool, right_a: bool) -> Event {
++        let both = left_a && right_a;
++        let neither = !left_a && !right_a;
++        match *self {
++            Self::Idle => {
++                if both {
++                    *self = Self::Holding {
++                        since: now,
++                        hinted: false,
++                    };
++                }
++                Event::None
++            }
++            Self::Holding { since, hinted } => {
++                if !both {
++                    *self = Self::Idle;
++                    return if hinted {
++                        Event::HoldAborted
++                    } else {
++                        Event::None
++                    };
++                }
++                let held = now.duration_since(since);
++                if held >= HOLD {
++                    let shown = seconds_left(COUNTDOWN);
++                    *self = Self::Countdown {
++                        end: now + COUNTDOWN,
++                        shown,
++                        released: false,
++                        cancel_from: None,
++                    };
++                    return Event::Counting(shown);
++                }
++                if held >= HINT && !hinted {
++                    *self = Self::Holding {
++                        since,
++                        hinted: true,
++                    };
++                    return Event::HoldStarted;
++                }
++                Event::None
++            }
++            Self::Countdown {
++                end,
++                shown,
++                mut released,
++                mut cancel_from,
++            } => {
++                released |= neither;
++                if released && left_a && !right_a {
++                    if now.duration_since(*cancel_from.get_or_insert(now)) >= CANCEL {
++                        *self = Self::Result(now + CANCEL);
++                        return Event::Cancelled;
++                    }
++                } else {
++                    cancel_from = None;
++                }
++                let left = seconds_left(end.saturating_duration_since(now));
++                if left == 0 {
++                    *self = Self::Running {
++                        since: now,
++                        shown: 0,
++                    };
++                    return Event::Run;
++                }
++                *self = Self::Countdown {
++                    end,
++                    shown: left,
++                    released,
++                    cancel_from,
++                };
++                if left == shown {
++                    Event::None
++                } else {
++                    Event::Counting(left)
++                }
++            }
++            Self::Running { since, shown } => {
++                let elapsed = now.duration_since(since).as_secs() as u32;
++                if elapsed == shown {
++                    return Event::None;
++                }
++                *self = Self::Running {
++                    since,
++                    shown: elapsed,
++                };
++                Event::Elapsed(elapsed)
++            }
++            Self::Result(until) => {
++                if now < until {
++                    return Event::None;
++                }
++                *self = if neither { Self::Idle } else { Self::Release };
++                Event::Hide
++            }
++            Self::Release => {
++                if neither {
++                    *self = Self::Idle;
++                }
++                Event::None
++            }
++        }
++    }
++
++    /// Frames stopped for `gap`, so nothing was seen or shown meanwhile.
++    pub fn paused(&mut self, now: Instant, gap: Duration) -> Event {
++        if gap < PAUSE {
++            return Event::None;
++        }
++        match *self {
++            Self::Holding { hinted, .. } => {
++                *self = Self::Idle;
++                if hinted {
++                    Event::HoldAborted
++                } else {
++                    Event::None
++                }
++            }
++            // never start a calibration nobody saw coming
++            Self::Countdown { .. } => {
++                *self = Self::Result(now + CANCEL);
++                Event::Cancelled
++            }
++            Self::Result(_) => {
++                *self = Self::Result(now + RESULT);
++                Event::None
++            }
++            _ => Event::None,
++        }
++    }
++
++    /// The run ended: keep its result up for a while.
++    pub fn finished(&mut self, now: Instant) {
++        *self = Self::Result(now + RESULT);
++    }
++}
++
++/// Whole seconds still to show, so a countdown reads 10..1 and then runs.
++fn seconds_left(left: Duration) -> u32 {
++    left.as_millis().div_ceil(1000) as u32
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    struct Sim {
++        start: Instant,
++        phase: Phase,
++    }
++
++    impl Sim {
++        fn new() -> Self {
++            Self {
++                start: Instant::now(),
++                phase: Phase::Idle,
++            }
++        }
++        fn t(&self, s: f32) -> Instant {
++            self.start + Duration::from_secs_f32(s)
++        }
++        fn at(&mut self, s: f32, left: bool, right: bool) -> Event {
++            let now = self.t(s);
++            self.phase.tick(now, left, right)
++        }
++        /// Hold both from 0 s, so the countdown starts at 5 s.
++        fn counting() -> Self {
++            let mut sim = Self::new();
++            sim.at(0.0, true, true);
++            sim.at(1.0, true, true);
++            assert_eq!(sim.at(5.0, true, true), Event::Counting(10));
++            sim
++        }
++    }
++
++    #[test]
++    fn single_a_does_nothing() {
++        for (left, right) in [(true, false), (false, true)] {
++            let mut sim = Sim::new();
++            for s in 0..=10 {
++                assert_eq!(sim.at(s as f32, left, right), Event::None);
++            }
++        }
++    }
++
++    #[test]
++    fn early_release() {
++        let mut sim = Sim::new();
++        sim.at(0.0, true, true);
++        assert_eq!(sim.at(0.9, false, true), Event::None);
++        sim.at(2.0, true, true);
++        assert_eq!(sim.at(3.0, true, true), Event::HoldStarted);
++        assert_eq!(sim.at(5.0, true, false), Event::HoldAborted);
++        assert_eq!(sim.phase, Phase::Idle);
++    }
++
++    #[test]
++    fn full_run() {
++        let mut sim = Sim::counting();
++        assert_eq!(sim.at(5.5, true, true), Event::None);
++        assert_eq!(sim.at(6.0, false, false), Event::Counting(9));
++        assert_eq!(sim.at(14.5, false, false), Event::Counting(1));
++        assert_eq!(sim.at(15.0, false, false), Event::Run);
++        assert!(matches!(sim.phase, Phase::Running { .. }));
++        assert_eq!(sim.at(15.5, false, false), Event::None);
++        assert_eq!(sim.at(18.0, false, false), Event::Elapsed(3));
++    }
++
++    #[test]
++    fn cancel() {
++        let mut sim = Sim::counting();
++        // left kept down since the hold: never both released, so never a cancel
++        sim.at(6.0, true, false);
++        assert_ne!(sim.at(9.0, true, false), Event::Cancelled);
++        sim.at(9.5, false, false);
++        sim.at(10.0, true, false);
++        assert_ne!(sim.at(11.9, true, false), Event::Cancelled);
++        assert_eq!(sim.at(12.0, true, false), Event::Cancelled);
++        assert_eq!(sim.at(14.0, false, false), Event::Hide);
++        assert_eq!(sim.at(15.0, false, false), Event::None);
++        assert_eq!(sim.phase, Phase::Idle);
++    }
++
++    #[test]
++    fn busy_ignores_chord() {
++        let mut sim = Sim::counting();
++        sim.at(6.0, false, false);
++        for s in 7..15 {
++            assert!(matches!(sim.at(s as f32, true, true), Event::Counting(_)));
++        }
++        assert_eq!(sim.at(15.0, true, true), Event::Run);
++        for s in 16..30 {
++            assert!(matches!(sim.at(s as f32, true, true), Event::Elapsed(_)));
++        }
++        let now = sim.t(30.0);
++        sim.phase.finished(now);
++        assert_eq!(sim.at(37.0, true, true), Event::None);
++        assert!(matches!(sim.phase, Phase::Result(_)));
++    }
++
++    #[test]
++    fn countdown_does_not_run_on_after_frames_stop() {
++        let mut sim = Sim::counting();
++        let now = sim.t(60.0);
++        assert_eq!(sim.phase.paused(now, Duration::from_millis(100)), Event::None);
++        assert_eq!(sim.phase.paused(now, Duration::from_secs(54)), Event::Cancelled);
++        assert_ne!(sim.at(60.0, false, false), Event::Run);
++        assert!(matches!(sim.phase, Phase::Result(_)));
++    }
++
++    #[test]
++    fn pause_drops_a_hold_and_keeps_a_result_readable() {
++        let gap = Duration::from_secs(30);
++        let mut sim = Sim::new();
++        sim.at(0.0, true, true);
++        sim.at(1.0, true, true);
++        let now = sim.t(31.0);
++        assert_eq!(sim.phase.paused(now, gap), Event::HoldAborted);
++
++        let now = sim.t(40.0);
++        sim.phase.finished(now);
++        let now = sim.t(70.0);
++        assert_eq!(sim.phase.paused(now, gap), Event::None);
++        assert_eq!(sim.at(70.0, false, false), Event::None);
++        assert_eq!(sim.at(78.0, false, false), Event::Hide);
++    }
++
++    #[test]
++    fn needs_release() {
++        let mut sim = Sim::counting();
++        sim.at(15.0, true, true);
++        let now = sim.t(20.0);
++        sim.phase.finished(now);
++        assert_eq!(sim.at(28.0, true, true), Event::Hide);
++        assert_eq!(sim.at(40.0, true, true), Event::None);
++        assert_eq!(sim.phase, Phase::Release);
++        sim.at(41.0, false, false);
++        sim.at(42.0, true, true);
++        assert_eq!(sim.at(43.0, true, true), Event::HoldStarted);
++    }
++}
+diff --git a/wlx-common/src/audio.rs b/wlx-common/src/audio.rs
+index 5b67f3a..96ca6ef 100644
+--- a/wlx-common/src/audio.rs
++++ b/wlx-common/src/audio.rs
+@@ -235,6 +235,17 @@ impl AudioProvider for DummyAudioProvider {
+ }
+ 
+ impl AudioSample {
++	/// A single channel sound made in code.
++	pub fn mono(rate: u32, samples: Vec<rodio::Sample>) -> Option<Self> {
++		Some(Self {
++			buffer: rodio::buffer::SamplesBuffer::new(
++				std::num::NonZeroU16::new(1)?,
++				std::num::NonZeroU32::new(rate)?,
++				samples,
++			),
++		})
++	}
++
+ 	pub fn from_mp3(encoded_bin: &[u8]) -> anyhow::Result<Self> {
+ 		// SAFETY: this is safe
+ 		// rodio requires us to provide 'static data to decode it

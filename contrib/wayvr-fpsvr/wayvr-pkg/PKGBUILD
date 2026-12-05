@@ -6,12 +6,14 @@
 # - dashboard-where-you-look.patch: the dashboard button opens the dashboard where you're looking.
 # - device-models.patch: 3D models of Lighthouse controllers and trackers where they are
 #   (Settings -> Overlays -> Device models, off by default; needs SteamVR installed).
+# - motoc-shortcut.patch: hold both Index A buttons to run a Motoc calibration
+#   (off until ~/.config/wayvr/motoc-shortcut.json exists; needs motoc).
 # Usage: makepkg -si   (from this folder)
 # Maintainer: galister <galister-dev at pm dot me>
 
 pkgname=wayvr
 pkgver=26.12.0
-pkgrel=1.5
+pkgrel=1.7
 pkgdesc="Your way to enjoy VR on Linux! Access your Wayland/X11 desktop from SteamVR/Monado (OpenVR+OpenXR support)"
 url="https://github.com/wayvr-org/wayvr"
 arch=('x86_64')
@@ -50,14 +52,17 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
         "fpsvr-settings-tab.patch"
         "wivrn-device-strip.patch"
         "dashboard-where-you-look.patch"
-        "device-models.patch")
+        "device-models.patch"
+        "motoc-shortcut.patch")
 sha256sums=("934df197f9b4a4410da0db1e5a64b71502ef20625f113ac66d611c58fed9c1c9"
             "0b46c39968153e5a8b50ee42eda48abde91fe5df1aa9ba630a94b983a3c92118"
             "cce64285be98fa2f45539a809ae30949c94bfc8c0d3711f9f27b7934ed43443d"
             "fcad54bf47e831aee9f69f67015be8c5a811aad4761af861d9f4c723f34dfddd"
             "72fee651189ed7f2f607d8fc80df16c961f2de64d5f80cbd5db1c380c257daa9"
-            "d0b1027c28c162b000df9d1cb61a9221da8707ffc44b3d183d306564dc61a2d9")
-optdepends=("wivrn-dashboard: live WiVRn devices in the dashboard")
+            "d0b1027c28c162b000df9d1cb61a9221da8707ffc44b3d183d306564dc61a2d9"
+            "5cc08492af0944e9699572a96923cfa9fd81a5d48893ff580e5591b0944f8777")
+optdepends=("wivrn-dashboard: live WiVRn devices in the dashboard"
+            "motoc-git: calibration shortcut")
 options=(!lto)
 
 # Use debug
@@ -74,6 +79,7 @@ prepare() {
   patch -Np1 -i "$srcdir/wivrn-device-strip.patch"
   patch -Np1 -i "$srcdir/dashboard-where-you-look.patch"
   patch -Np1 -i "$srcdir/device-models.patch"
+  patch -Np1 -i "$srcdir/motoc-shortcut.patch"
   cd "$pkgname"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
   cd "../${pkgname}ctl"

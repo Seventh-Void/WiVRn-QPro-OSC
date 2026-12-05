@@ -187,6 +187,27 @@ How to install it on each distribution: [main README](../../README.md#install).
 
 Measured in VRChat on a 16-core CPU: `wayvr-stats` and its `wayvrctl` connection use about 0.9 % of one core and 20 MB of RAM, and drawing the graphs adds about 0.9 % of one core to WayVR (about 0.1 % of the whole CPU in total). Hidden or turned off, it reads nothing.
 
+## Motoc calibration shortcut
+
+Part of the patched WayVR (not of the watch stats). Hold **both Index A buttons** for 5 seconds, put the right controller in your headset strap during the 10 second countdown, then move your head in wide figure eights, turning and tilting, for about 20 seconds. The result, or Motoc's error, shows in front of you. The game still gets your A presses.
+
+You can follow it by ear: a beep each countdown second (higher for the last three), a long beep when to start moving, a **rising chime when it has worked and you can stop moving**, and low tones if it failed. The sounds play on your default audio output.
+
+It needs [Motoc](https://github.com/galister/motoc) (`motoc-git`), Index controllers and `use-steamvr-lh`. It is off until you create `~/.config/wayvr/motoc-shortcut.json` and restart WayVR:
+
+```json
+{ "src": "WiVRn HMD", "dst": "LHR-XXXXXXXX", "dry_run": true }
+```
+
+`dst` is your right controller's serial (`motoc show` lists them). With `dry_run` everything happens except running Motoc; set it to `false` once that works.
+
+- Taking the headset off during the countdown cancels it.
+- **Cancel** during the countdown: let go of both buttons, then hold left A alone for 2 seconds.
+- Before each run the old calibration is copied to `~/.config/motoc/last.json.before-shortcut`. A failed run puts it back and applies it again.
+- To undo a run that succeeded but looks wrong: `cp ~/.config/motoc/last.json.before-shortcut ~/.config/motoc/last.json && motoc continue --profile last`
+- Motoc's output of the last run is in `$XDG_RUNTIME_DIR/wayvr-motoc.log`. WayVR's own log has a `motoc shortcut:` line for every A press and step.
+- If your `openxr_actions.json5` uses left A double-click (show/hide, space reset), two quick left A presses still trigger it.
+
 ## Reporting problems
 
 If WayVR crashes, `wayvr-stats` saves its log for you. WayVR itself only logs to `/tmp/wayvr.log`, which it wipes on every start, so the script copies it as soon as a WayVR exits:
