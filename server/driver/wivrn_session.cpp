@@ -175,7 +175,7 @@ wivrn::wivrn_session::wivrn_session(std::unique_ptr<wivrn_connection> connection
 			{
 				auto lhdev = static_xdevs[i];
 				// A switched off controller must not take a hand, it gets it when it appears.
-				const bool connected = steamvr_lh_device_connected(lhdev, 3 * U_TIME_1S_IN_NS);
+				const bool connected = steamvr_lh_device_connected(lhdev, 3l * U_TIME_1S_IN_NS);
 				switch (lhdev->device_type)
 				{
 					case XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER:
@@ -635,7 +635,7 @@ void wivrn_session::operator()(const from_headset::tracking & tracking)
 		for (int32_t i: lh_hands[hand])
 		{
 			// Lighthouse devices can go quiet for seconds: slower to let go of a hand than to take it.
-			if (steamvr_lh_device_connected(static_xdevs[i], (i == current ? 10 : 3) * U_TIME_1S_IN_NS))
+			if (steamvr_lh_device_connected(static_xdevs[i], (i == current ? 10l : 3l) * U_TIME_1S_IN_NS))
 				return {i, static_xdevs[i]->name};
 		}
 #endif
