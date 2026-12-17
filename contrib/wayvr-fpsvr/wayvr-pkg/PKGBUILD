@@ -2,18 +2,22 @@
 # - screencast-status-crash.patch: WayVR panics ("Wrong type to unwrap") when a screen
 #   share connects at once from a saved PipeWire token.
 # - fpsvr-settings-tab.patch: "FPS stats" tab in the dashboard Settings, for wayvr-stats.
+# - pulsoid-settings.patch: heart rate toggle and widget link paste in Settings -> FPS stats.
 # - wivrn-device-strip.patch: WiVRn device icons in the dashboard's bottom bar.
 # - dashboard-where-you-look.patch: the dashboard button opens the dashboard where you're looking.
 # - device-models.patch: 3D models of Lighthouse controllers and trackers where they are
 #   (Settings -> Overlays -> Device models, off by default; needs SteamVR installed).
 # - motoc-shortcut.patch: hold both Index A buttons to run a Motoc calibration
 #   (off until ~/.config/wayvr/motoc-shortcut.json exists; needs motoc).
+# - openhouse-screenshot.patch: Settings -> OpenHouse tab (the OpenHouse app inside the dashboard)
+#   and a VR screenshot button on the keyboard (5 s countdown, saved + copied to the clipboard;
+#   needs metavr). Whisper runs on the CPU: its Vulkan shader build fails with current shaderc.
 # Usage: makepkg -si   (from this folder)
 # Maintainer: galister <galister-dev at pm dot me>
 
 pkgname=wayvr
 pkgver=26.12.0
-pkgrel=1.7
+pkgrel=1.9
 pkgdesc="Your way to enjoy VR on Linux! Access your Wayland/X11 desktop from SteamVR/Monado (OpenVR+OpenXR support)"
 url="https://github.com/wayvr-org/wayvr"
 arch=('x86_64')
@@ -53,16 +57,23 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
         "wivrn-device-strip.patch"
         "dashboard-where-you-look.patch"
         "device-models.patch"
-        "motoc-shortcut.patch")
+        "motoc-shortcut.patch"
+        "openhouse-screenshot.patch"
+        "pulsoid-settings.patch")
 sha256sums=("934df197f9b4a4410da0db1e5a64b71502ef20625f113ac66d611c58fed9c1c9"
             "0b46c39968153e5a8b50ee42eda48abde91fe5df1aa9ba630a94b983a3c92118"
             "cce64285be98fa2f45539a809ae30949c94bfc8c0d3711f9f27b7934ed43443d"
             "fcad54bf47e831aee9f69f67015be8c5a811aad4761af861d9f4c723f34dfddd"
             "72fee651189ed7f2f607d8fc80df16c961f2de64d5f80cbd5db1c380c257daa9"
             "d0b1027c28c162b000df9d1cb61a9221da8707ffc44b3d183d306564dc61a2d9"
-            "5cc08492af0944e9699572a96923cfa9fd81a5d48893ff580e5591b0944f8777")
+            "5cc08492af0944e9699572a96923cfa9fd81a5d48893ff580e5591b0944f8777"
+            "dd0331c999e3d8b4d4fd7a46de49234e82d10da0cf278a09627c4785357723ba"
+            "7b24216414b1929d5b5133e08885a73027d887c9579a1e26e20316e200391e60")
 optdepends=("wivrn-dashboard: live WiVRn devices in the dashboard"
-            "motoc-git: calibration shortcut")
+            "motoc-git: calibration shortcut"
+            "python-websockets: live Pulsoid heart rate on the watch"
+            "wl-clipboard: paste a Pulsoid widget URL on Wayland"
+            "xclip: paste a Pulsoid widget URL on X11")
 options=(!lto)
 
 # Use debug
@@ -80,6 +91,8 @@ prepare() {
   patch -Np1 -i "$srcdir/dashboard-where-you-look.patch"
   patch -Np1 -i "$srcdir/device-models.patch"
   patch -Np1 -i "$srcdir/motoc-shortcut.patch"
+  patch -Np1 -i "$srcdir/openhouse-screenshot.patch"
+  patch -Np1 -i "$srcdir/pulsoid-settings.patch"
   cd "$pkgname"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
   cd "../${pkgname}ctl"

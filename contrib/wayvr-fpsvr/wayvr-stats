@@ -29,7 +29,10 @@ import shlex
 import sqlite3
 import struct
 import subprocess
+import threading
 import time
+import urllib.parse
+import urllib.request
 import zlib
 
 SHM = "/dev/shm/wivrn-frametime"
@@ -40,6 +43,9 @@ GRAPH = os.path.join(RUNDIR, "wayvr-stats-{}-{}.png")  # alternates 0/1 so WayVR
 PIDFILE = os.path.join(RUNDIR, "wayvr.pid")
 HIDDEN = os.path.join(RUNDIR, "wayvr-stats.hidden")  # made/removed by the watch's Hide/Show stats button
 SETTINGS = os.path.join(CONFIG_HOME, "wayvr-stats", "settings.json")
+PULSOID_WIDGET = os.path.join(CONFIG_HOME, "wayvr-stats", "pulsoid-widget-url")
+PULSOID_STALE_SECONDS = 20
+PULSOID_FLAT_SECONDS = 60  # same BPM this long = sensor off or stuck: hide it until the reading changes
 # WiVRn dashboard → Settings → "fpsVR-style stats on the WayVR watch" writes "wayvr-stats": false here
 WIVRN_CONFIG = os.path.join(CONFIG_HOME, "wivrn", "config.json")
 # WayVR truncates its log on every start, so save it as soon as WayVR exits
@@ -290,9 +296,81 @@ def duration(s):
     return f"{m} min" if m < 60 else f"{m // 60} h {m % 60} min"
 
 
+def pulsoid_widget():
+    """Return the configured widget ID while heart rate is enabled."""
+    if read_json(SETTINGS).get("pulsoid_enabled") is False:
+        return None
+    try:
+        with open(PULSOID_WIDGET, encoding="utf-8") as config:
+            url = config.read().strip()
+    except (OSError, UnicodeError):
+        return None
+    match = re.fullmatch(r"https://pulsoid\.net/widget/view/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/?",
+                         url, re.IGNORECASE)
+    return match[1].lower() if match else None
+
+
+def read_pulsoid(widget_id, readings, stop):
+    try:
+        from websockets.exceptions import WebSocketException
+        from websockets.sync.client import connect
+    except ImportError:
+        print("wayvr-stats: Pulsoid needs the Python websockets package (15 or later)", flush=True)
+        return
+
+    request = urllib.request.Request(
+        "https://pulsoid.net/v1/api/public/rpc",
+        data=json.dumps({"jsonrpc": "2.0", "method": "getWidget",
+                         "params": {"widgetId": widget_id}, "id": "1"}).encode(),
+        headers={"Content-Type": "application/json", "x-rpc-method": "getWidget",
+                 "Origin": "https://pulsoid.net"},
+    )
+    reported = False
+    while not stop.is_set():
+        try:
+            with urllib.request.urlopen(request, timeout=8) as response:
+                token = json.load(response)["result"]["token"]
+            query = urllib.parse.urlencode({"access_token": token})
+            with connect(f"wss://dev.pulsoid.net/api/v1/data/real_time?{query}",
+                         open_timeout=8, close_timeout=2, max_size=4096) as stream:
+                while not stop.is_set():
+                    try:
+                        message = stream.recv(timeout=1)
+                    except TimeoutError:
+                        continue
+                    reading = pulsoid_sample(message)
+                    if reading is not None:
+                        readings.append(reading)
+                        reported = False
+        except (OSError, ValueError, KeyError, TypeError, WebSocketException) as exc:
+            if not reported and not stop.is_set():
+                # Connection exceptions can include the widget's access token.
+                print(f"wayvr-stats: Pulsoid connection failed ({type(exc).__name__}); retrying", flush=True)
+                reported = True
+        readings.append((None, 0))
+        stop.wait(10)
+
+
+def pulsoid_sample(message):
+    """Return the BPM and its monotonic expiry, discarding old or invalid samples."""
+    try:
+        data = json.loads(message)
+        bpm = data["data"]["heart_rate"]
+        measured_at = data["measured_at"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if type(bpm) is not int or not 0 < bpm < 1000 or type(measured_at) is not int:
+        return None
+    age_ms = time.time_ns() // 1_000_000 - measured_at
+    if not -5000 <= age_ms < PULSOID_STALE_SECONDS * 1000:
+        return None
+    return bpm, time.monotonic() + PULSOID_STALE_SECONDS - max(age_ms, 0) / 1000
+
+
 def run(pid):
     ctl = subprocess.Popen(["wayvrctl", "batch", "--fail-fast"], stdin=subprocess.PIPE,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+    hr_bpm = hr_changed = hr_visible = None  # last BPM, when it last changed, whether the label is showing
     shown, colors, visible = {}, {}, {}  # element id -> text / color / visibility currently on the watch
 
     def label(wid, text):
@@ -313,6 +391,7 @@ def run(pid):
     period_us, next_label, hidden, fps_from = 11111, 0.0, False, 0.0  # fps_from: start of a gap-free 1 s window
     seen, alive_at = -1, -1e9  # frame counter last seen, and when it last moved
     world, world_at = None, 0.0  # cached vrcx_world() and when it was read
+    widget_id, pulse_stop, readings = None, None, None
     pt, pi = cpu_times()
 
     def header(now):
@@ -360,12 +439,41 @@ def run(pid):
             if now >= next_config:
                 next_config = now + 2
                 on, settings = turned_on(), load_settings()
+                new_widget = pulsoid_widget()
+                if new_widget != widget_id:
+                    if pulse_stop is not None:
+                        pulse_stop.set()
+                    widget_id = new_widget
+                    readings = None
+                    if widget_id is not None:
+                        readings = collections.deque([(None, 0)], maxlen=1)
+                        pulse_stop = threading.Event()
+                        threading.Thread(target=read_pulsoid, args=(widget_id, readings, pulse_stop),
+                                         daemon=True).start()
+                    else:
+                        pulse_stop = None
+                    hr_bpm = hr_changed = None
+                    hr_visible = False  # hidden until a live reading arrives
+                    ctl.stdin.write("panel-modify watch fv_heart_rate set-visible 0\n")
                 if not settings["show"]["button"] and os.path.exists(HIDDEN):
                     os.remove(HIDDEN)  # no button left to show the stats again
                 for wid, vis in visibility(on, os.path.exists(HIDDEN), settings["show"], settings["minimal"]).items():
                     if visible.get(wid) != vis:  # everything on the first pass, then only changes
                         visible[wid] = vis
                         ctl.stdin.write(f"panel-modify watch {wid} set-visible {1 if vis else 0}\n")
+                ctl.stdin.flush()
+            if readings is not None:
+                bpm, expires = readings[-1]
+                live = bpm is not None and now < expires
+                if live and bpm != hr_bpm:
+                    hr_bpm, hr_changed = bpm, now
+                # No fresh reading, or the same BPM for too long: hide. It returns when a changing reading does.
+                want = live and now - hr_changed < PULSOID_FLAT_SECONDS
+                if want:
+                    label("fv_heart_rate", f"♥ {bpm} BPM")
+                if want != hr_visible:
+                    hr_visible = want
+                    ctl.stdin.write(f"panel-modify watch fv_heart_rate set-visible {int(want)}\n")
                 ctl.stdin.flush()
             show = settings["show"]
             if not on:  # turned off: nothing on the watch, no reads
@@ -460,6 +568,8 @@ def run(pid):
     except BrokenPipeError:
         pass
     finally:
+        if pulse_stop is not None:
+            pulse_stop.set()
         ctl.kill()
         try:
             ctl.stdin.close()  # else the unflushed buffer raises again when Python frees it
@@ -467,17 +577,24 @@ def run(pid):
             pass
 
 
-# wayvrctl exits if WayVR's IPC isn't up yet or goes away; retry while a
-# WayVR (incl. a replacement instance after a restart or crash) is running.
-seen = None
-while pid := wayvr_pid():
-    if pid != seen:  # a new WayVR starts with the panel shown, even if the old one had it hidden
-        seen = pid
-        try:
-            os.remove(HIDDEN)
-        except FileNotFoundError:
-            pass
-    run(pid)
-    if not os.path.exists(f"/proc/{pid}"):  # this WayVR is gone (closed or crashed)
-        save_wayvr_log()
-    time.sleep(2)
+def main():
+    # wayvrctl exits if WayVR's IPC isn't up yet or goes away; retry while a
+    # WayVR (incl. a replacement instance after a restart or crash) is running.
+    pid = wayvr_pid()
+    seen = None
+    while pid:
+        if pid != seen:  # a new WayVR starts with the panel shown
+            seen = pid
+            try:
+                os.remove(HIDDEN)
+            except FileNotFoundError:
+                pass
+        run(pid)
+        if not os.path.exists(f"/proc/{pid}"):  # this WayVR is gone (closed or crashed)
+            save_wayvr_log()
+        time.sleep(2)
+        pid = wayvr_pid()
+
+
+if __name__ == "__main__":
+    main()

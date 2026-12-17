@@ -378,7 +378,7 @@ cd ~
    echo "934df197f9b4a4410da0db1e5a64b71502ef20625f113ac66d611c58fed9c1c9  wayvr-26.12.0.tar.gz" | sha256sum -c
    tar xf wayvr-26.12.0.tar.gz
    cd wayvr-26.12.0
-   for p in screencast-status-crash fpsvr-settings-tab wivrn-device-strip dashboard-where-you-look device-models; do
+   for p in screencast-status-crash fpsvr-settings-tab wivrn-device-strip dashboard-where-you-look device-models motoc-shortcut openhouse-screenshot pulsoid-settings; do
      patch -Np1 -i ~/WiVRn-QPro-OSC/contrib/wayvr-fpsvr/wayvr-pkg/$p.patch
    done
    (cd wayvr && cargo build --release --no-default-features --features openxr,osc,wayland,whisper,x11)

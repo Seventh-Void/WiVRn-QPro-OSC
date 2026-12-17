@@ -11,6 +11,13 @@
   </theme>
   <elements>
     <div flex_direction="column" align_items="center">
+      <label id="fv_heart_rate"
+             text="♥ — BPM"
+             display="none"
+             color="~fv_color_accent"
+             size="20"
+             weight="bold"
+             align="center" />
       <!-- Time in the current VR game, set by wayvr-stats (keeps counting while the stats are hidden) -->
       <label id="fv_session"
              text="No VR game"

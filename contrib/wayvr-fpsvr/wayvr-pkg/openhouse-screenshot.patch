@@ -1,0 +1,1130 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 1aa527d..e8d9edd 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2899,9 +2899,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "libspa-sys"
+-version = "0.10.0"
++version = "0.10.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "69ad52764fca54818486f3cf75afec844d1f1a1568c24dcee25d41b1ab007dda"
++checksum = "3b6e17bdaf63ed0d5e4144022624032b41fd9733112e8c74ac26fc9bf1291924"
+ dependencies = [
+  "bindgen",
+  "cc",
+@@ -6406,7 +6406,6 @@ version = "0.16.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "2088172d00f936c348d6a72f488dc2660ab3f507263a195df308a3c2383229f6"
+ dependencies = [
+- "libc",
+  "whisper-rs-sys",
+ ]
+ 
+diff --git a/dash-frontend/assets/gui/tab/settings.xml b/dash-frontend/assets/gui/tab/settings.xml
+index 74f248c..513bbbd 100644
+--- a/dash-frontend/assets/gui/tab/settings.xml
++++ b/dash-frontend/assets/gui/tab/settings.xml
+@@ -114,6 +114,7 @@
+           <Tab macro="tab_style" name="misc" translation="APP_SETTINGS.MISC" sprite_src_builtin="@/dashboard/blocks.svg" />
+           <Tab macro="tab_style" name="autostart_apps" translation="APP_SETTINGS.AUTOSTART_APPS" sprite_src_builtin="@/dashboard/apps.svg" />
+           <Tab macro="tab_style" name="statistics" translation="APP_SETTINGS.STATISTICS" sprite_src_builtin="@/dashboard/barchart.svg" />
++          <Tab macro="tab_style" name="openhouse" text="OpenHouse" sprite_src_builtin="@/dashboard/diagnostics.svg" />
+           <Tab macro="tab_style" name="fpsvr" translation="APP_SETTINGS.FPS_STATS" sprite_src_builtin="@/dashboard/barchart.svg" />
+           <Tab macro="tab_style" name="diagnostics" translation="APP_SETTINGS.DIAGNOSTICS.TITLE" sprite_src_builtin="@/dashboard/diagnostics.svg" />
+           <Tab macro="tab_style" name="troubleshooting" translation="APP_SETTINGS.TROUBLESHOOTING" sprite_src_builtin="@/dashboard/cpu.svg" />
+diff --git a/dash-frontend/src/frontend.rs b/dash-frontend/src/frontend.rs
+index 0bcc1df..8854e95 100644
+--- a/dash-frontend/src/frontend.rs
++++ b/dash-frontend/src/frontend.rs
+@@ -58,6 +58,7 @@ pub type FrontendTasks = Tasks<FrontendTask>;
+ 
+ pub struct Frontend<T> {
+ 	pub layout: Layout,
++	pub openhouse_view: Option<crate::openhouse_view::OpenHouseView>,
+ 	pub globals: WguiGlobals,
+ 
+ 	pub interface: BoxDashInterface<T>,
+@@ -197,6 +198,7 @@ impl<T: 'static> Frontend<T> {
+ 			layout,
+ 			state,
+ 			current_tab: None,
++			openhouse_view: None,
+ 			side_buttons: Vec::with_capacity(TabType::COUNT),
+ 			globals,
+ 			tasks,
+@@ -504,6 +506,7 @@ impl<T: 'static> Frontend<T> {
+ 
+ 	fn set_tab(&mut self, data: &mut T, tab_type: TabType) -> anyhow::Result<()> {
+ 		log::info!("Setting tab to {tab_type:?}");
++		self.openhouse_view = None;
+ 		let widget_content = self.state.fetch_widget(&self.layout.state, "content")?;
+ 		self.layout.remove_children(widget_content.id);
+ 
+diff --git a/dash-frontend/src/lib.rs b/dash-frontend/src/lib.rs
+index 92c61eb..fadf093 100644
+--- a/dash-frontend/src/lib.rs
++++ b/dash-frontend/src/lib.rs
+@@ -1,6 +1,7 @@
+ mod assets;
+ mod device_strip;
+ pub mod frontend;
++pub mod openhouse_view;
+ mod tab;
+ mod test;
+ mod util;
+diff --git a/dash-frontend/src/openhouse_view.rs b/dash-frontend/src/openhouse_view.rs
+new file mode 100644
+index 0000000..2e20cfa
+--- /dev/null
++++ b/dash-frontend/src/openhouse_view.rs
+@@ -0,0 +1,84 @@
++use std::{cell::Cell, rc::Rc};
++
++use wgui::{
++	drawing::Boundary,
++	i18n::Translation,
++	layout::{Layout, WidgetID},
++	taffy::{self, prelude::{length, percent}},
++	widget::{
++		custom_draw::{WidgetCustomDraw, WidgetCustomDrawParams},
++		label::{WidgetLabel, WidgetLabelParams},
++	},
++};
++
++/// The tab owns the layout and status. WayVR's compositor supplies the window.
++pub struct OpenHouseView {
++	viewport: Rc<Cell<Option<(Boundary, Boundary)>>>,
++	label: WidgetID,
++	status: &'static str,
++}
++
++impl OpenHouseView {
++	pub fn mount(layout: &mut Layout, parent: WidgetID) -> anyhow::Result<Self> {
++		let status = "Starting OpenHouse…";
++		let label = WidgetLabel::create(&mut layout.state, WidgetLabelParams {
++			content: Translation::from_raw_text(status),
++			..Default::default()
++		});
++		let (label, _) = layout.add_child(parent, label, Default::default())?;
++		let viewport = Rc::new(Cell::new(None));
++		let bounds = viewport.clone();
++		layout.add_child(
++			parent,
++			WidgetCustomDraw::create(WidgetCustomDrawParams {
++				func: Box::new(move |args| {
++					let rect = Boundary::from_pos_size(args.transform.abs_pos, args.boundary.size);
++					bounds.set(Some((rect, args.clip)));
++				}),
++			}),
++			taffy::Style {
++				size: taffy::Size { width: percent(1.0_f32), height: length(405.0_f32) },
++				..Default::default()
++			},
++		)?;
++		Ok(Self { viewport, label: label.id, status })
++	}
++
++	pub fn clear_viewport(&self) {
++		self.viewport.set(None);
++	}
++
++	pub fn viewport(&self) -> Option<(Boundary, Boundary)> {
++		self.viewport.get()
++	}
++
++	pub fn set_status(&mut self, layout: &mut Layout, status: &'static str) {
++		if self.status == status {
++			return;
++		}
++		self.status = status;
++		let mut common = layout.common();
++		if let Some(mut label) = common.state.widgets.get_as::<WidgetLabel>(self.label) {
++			label.set_text(&mut common, Translation::from_raw_text(status));
++		}
++	}
++}
++
++/// The OpenHouse desktop app and its Lighthouse driver (it keeps Valve's as `driver_lighthouse.so.stock`)
++/// are both installed. Without them the Settings tab has nothing to show, so it is hidden.
++pub fn installed() -> bool {
++	let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
++	let data = std::env::var_os("XDG_DATA_HOME")
++		.filter(|dir| !dir.is_empty())
++		.map(std::path::PathBuf::from)
++		.or_else(|| home.as_ref().map(|home| home.join(".local/share")));
++	let app = data.is_some_and(|data| data.join("openhouse/openhouse-overlay").is_file());
++	let driver = home.is_some_and(|home| {
++		[".local/share/Steam", ".steam/steam"].iter().any(|steam| {
++			home.join(steam)
++				.join("steamapps/common/SteamVR/drivers/lighthouse/bin/linux64/driver_lighthouse.so.stock")
++				.is_file()
++		})
++	});
++	app && driver
++}
+diff --git a/dash-frontend/src/tab/settings/mod.rs b/dash-frontend/src/tab/settings/mod.rs
+index 03380f4..202c015 100644
+--- a/dash-frontend/src/tab/settings/mod.rs
++++ b/dash-frontend/src/tab/settings/mod.rs
+@@ -57,6 +57,7 @@ pub(crate) enum TabNameEnum {
+ 	Hid,
+ 	Misc,
+ 	Overlays,
++	OpenHouse,
+ 	Statistics,
+ 	Troubleshooting,
+ }
+@@ -71,6 +72,7 @@ impl TabNameEnum {
+ 			"controls" => TabNameEnum::Controls,
+ 			"misc" => TabNameEnum::Misc,
+ 			"overlays" => TabNameEnum::Overlays,
++			"openhouse" => TabNameEnum::OpenHouse,
+ 			"statistics" => TabNameEnum::Statistics,
+ 			"diagnostics" => TabNameEnum::Diagnostics,
+ 			"fpsvr" => TabNameEnum::FpsStats,
+@@ -566,6 +568,12 @@ impl<T> TabSettings<T> {
+ 		frontend.layout.remove_children(root);
+ 		self.current_tab = None;
+ 		self.current_tab_type = name;
++		frontend.openhouse_view = None;
++
++		if matches!(name, TabNameEnum::OpenHouse) {
++			frontend.openhouse_view = Some(crate::openhouse_view::OpenHouseView::mount(&mut frontend.layout, root)?);
++			return Ok(());
++		}
+ 
+ 		let vulkan_devices = if matches!(name, TabNameEnum::General) {
+ 			Some(frontend.interface.enumerate_vulkan_devices(data)?)
+@@ -591,6 +599,7 @@ impl<T> TabSettings<T> {
+ 		};
+ 
+ 		match name {
++			TabNameEnum::OpenHouse => unreachable!(),
+ 			TabNameEnum::General => {
+ 				self.current_tab = Some(Box::new(tab_general::State::mount(
+ 					settings_mount_params,
+@@ -682,6 +691,13 @@ impl<T> TabSettings<T> {
+ 			);
+ 		}
+ 
++		if !crate::openhouse_view::installed() && let Some(id) = tabs.entry_widget("openhouse") {
++			frontend.layout.tasks.push(wgui::layout::LayoutTask::SetWidgetStyle(
++				id,
++				wgui::event::StyleSetRequest::Display(taffy::Display::None),
++			));
++		}
++
+ 		tabs.on_select({
+ 			let tasks = tasks.clone();
+ 			Rc::new(move |_common, evt| {
+diff --git a/wayvr/Cargo.toml b/wayvr/Cargo.toml
+index afdd4d1..8efb845 100644
+--- a/wayvr/Cargo.toml
++++ b/wayvr/Cargo.toml
+@@ -113,7 +113,7 @@ smithay-clipboard = "0.7.3"
+ sysinfo = { version = "0.39.6" }
+ thiserror = "2.0.18"
+ tracing = "0.1.44"
+-whisper-rs = { version = "0.16.0", features = ["vulkan"], optional = true }
++whisper-rs = { version = "0.16.0", optional = true }
+ xcb = { version = "1.7.0", features = ["as-raw-xcb-connection"], optional = true }
+ xkbcommon = { version = "0.8.0" }  # 0.9.0 breaks keymap import on some distros
+ 
+diff --git a/wayvr/src/assets/gui/keyboard.xml b/wayvr/src/assets/gui/keyboard.xml
+index 2de533d..e06541d 100644
+--- a/wayvr/src/assets/gui/keyboard.xml
++++ b/wayvr/src/assets/gui/keyboard.xml
+@@ -236,6 +236,11 @@
+ 
+           <VerticalSeparator />
+ 
++          <Button macro="button_style" id="btn_vr_screenshot" _press="::VrScreenshot"
++                  tooltip_str="Capture the Quest VR view in five seconds" tooltip_side="bottom">
++            <sprite width="34" height="34" src_builtin="@/keyboard/camera.svg" />
++          </Button>
++
+           <div id="sets_root" flex_direction="row" gap="6">
+           </div>
+ 
+diff --git a/wayvr/src/assets/keyboard/camera.svg b/wayvr/src/assets/keyboard/camera.svg
+new file mode 100644
+index 0000000..e9de880
+--- /dev/null
++++ b/wayvr/src/assets/keyboard/camera.svg
+@@ -0,0 +1,4 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
++  <path d="M5 8h5l2-3h8l2 3h5a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>
++  <circle cx="16" cy="17.5" r="5.5" fill="none" stroke="#fff" stroke-width="2"/>
++</svg>
+diff --git a/wayvr/src/backend/wayvr/mod.rs b/wayvr/src/backend/wayvr/mod.rs
+index d47ed55..4168b88 100644
+--- a/wayvr/src/backend/wayvr/mod.rs
++++ b/wayvr/src/backend/wayvr/mod.rs
+@@ -565,6 +565,14 @@ impl WvrServerState {
+                             wvr_server.send_first_configure(&toplevel);
+                         }
+ 
++                        if matches!(wvr_server.processes.get(process_handle), Some(Process::Managed(p))
++                            if p.userdata.contains_key(crate::overlays::openhouse::EMBEDDED_WINDOW))
++                        {
++                            // A dashboard-owned client still uses the compositor's normal window
++                            // and input handling, but has no independent OpenXR overlay.
++                            continue;
++                        }
++
+                         let mut title: Arc<str> = fallback_title
+                             .map(Arc::from)
+                             .or_else(|| name.clone())
+diff --git a/wayvr/src/gui/panel/button.rs b/wayvr/src/gui/panel/button.rs
+index 564339d..a40be30 100644
+--- a/wayvr/src/gui/panel/button.rs
++++ b/wayvr/src/gui/panel/button.rs
+@@ -303,6 +303,13 @@ pub(super) fn setup_custom_button<S: 'static>(
+                         Ok(EventResult::Consumed)
+                     })
+                 }
++                "::VrScreenshot" => Box::new(move |_common, data, app, _| {
++                    if !test_button(data) || !test_duration(&button, app) {
++                        return Ok(EventResult::Pass);
++                    }
++                    crate::subsystem::vr_screenshot::request(app);
++                    Ok(EventResult::Consumed)
++                }),
+                 "::DashToggle" => Box::new(move |_common, data, app, _| {
+                     if !test_button(data) || !test_duration(&button, app) {
+                         return Ok(EventResult::Pass);
+diff --git a/wayvr/src/overlays/dashboard.rs b/wayvr/src/overlays/dashboard.rs
+index e9e2ca0..492aa09 100644
+--- a/wayvr/src/overlays/dashboard.rs
++++ b/wayvr/src/overlays/dashboard.rs
+@@ -63,6 +63,7 @@ const DASH_RES_VEC2: Vec2 = vec2(DASH_RES_U32A[0] as _, DASH_RES_U32A[1] as _);
+ pub struct DashFrontend {
+     inner: frontend::Frontend<AppState>,
+     initialized: bool,
++    openhouse: super::openhouse::EmbeddedOpenHouse,
+     interaction_transform: Option<Affine2>,
+     timestep: Timestep,
+     has_focus: [bool; 2],
+@@ -94,6 +95,7 @@ impl DashFrontend {
+         Ok(Self {
+             inner: frontend,
+             initialized: false,
++            openhouse: Default::default(),
+             interaction_transform: None,
+             timestep: Timestep::new(60.0),
+             has_focus: [false, false],
+@@ -138,6 +140,7 @@ impl OverlayBackend for DashFrontend {
+     }
+ 
+     fn pause(&mut self, app: &mut AppState) -> anyhow::Result<()> {
++        self.openhouse.close(app);
+         if app.session.config_dirty {
+             save_settings(&app.session.config)?;
+             app.session.config_dirty = false;
+@@ -161,7 +164,16 @@ impl OverlayBackend for DashFrontend {
+             log::error!("uncaught exception: {e:?}");
+         }
+ 
+-        Ok(if self.inner.layout.check_toggle_needs_redraw() {
++        let openhouse_dirty = if let Some(view) = &mut self.inner.openhouse_view {
++            let (status, dirty) = self.openhouse.update(app);
++            view.set_status(&mut self.inner.layout, status);
++            dirty
++        } else {
++            self.openhouse.close(app);
++            false
++        };
++
++        Ok(if self.inner.layout.check_toggle_needs_redraw() || openhouse_dirty {
+             ShouldRender::Should
+         } else {
+             ShouldRender::Can
+@@ -172,6 +184,9 @@ impl OverlayBackend for DashFrontend {
+         let globals = self.inner.layout.state.globals.clone(); // sorry
+         let mut globals = globals.get();
+ 
++        if let Some(view) = &self.inner.openhouse_view {
++            view.clear_viewport();
++        }
+         let primitives = wgui::drawing::draw(&mut wgui::drawing::DrawParams {
+             globals: &mut globals,
+             layout: &mut self.inner.layout,
+@@ -184,7 +199,14 @@ impl OverlayBackend for DashFrontend {
+             rdr.cmd_buf_single(),
+             &primitives,
+         )?;
+-        Ok(())
++        self.openhouse.render(
++            app,
++            rdr,
++            self.inner.openhouse_view.as_ref().and_then(|view| view.viewport()),
++            GUI_SCALE,
++            DASH_RES_VEC2,
++        )
++
+     }
+ 
+     fn frame_meta(&mut self) -> Option<FrameMeta> {
+@@ -218,7 +240,10 @@ impl OverlayBackend for DashFrontend {
+         Ok(())
+     }
+ 
+-    fn on_scroll(&mut self, _app: &mut AppState, hit: &PointerHit, delta: WheelDelta) {
++    fn on_scroll(&mut self, app: &mut AppState, hit: &PointerHit, delta: WheelDelta) {
++        if self.openhouse.scroll(app, hit, hit.uv * self.inner.layout.content_size, delta) {
++            return;
++        }
+         let e = WguiEvent::MouseWheel(MouseWheelEvent {
+             delta: vec2(delta.x, delta.y) / 8.0,
+             pos: hit.uv * self.inner.layout.content_size,
+@@ -227,7 +252,10 @@ impl OverlayBackend for DashFrontend {
+         self.push_event(&e);
+     }
+ 
+-    fn on_hover(&mut self, _app: &mut AppState, hit: &PointerHit) -> HoverResult {
++    fn on_hover(&mut self, app: &mut AppState, hit: &PointerHit) -> HoverResult {
++        if let Some(result) = self.openhouse.hover(app, hit, hit.uv * self.inner.layout.content_size) {
++            return result;
++        }
+         let e = &WguiEvent::MouseMotion(MouseMotionEvent {
+             pos: hit.uv * self.inner.layout.content_size,
+             device: DeviceBitmask::from_index(hit.pointer),
+@@ -251,7 +279,8 @@ impl OverlayBackend for DashFrontend {
+         }
+     }
+ 
+-    fn on_left(&mut self, _app: &mut AppState, pointer: usize) {
++    fn on_left(&mut self, app: &mut AppState, pointer: usize) {
++        self.openhouse.leave(app, pointer);
+         let e = WguiEvent::MouseLeave(MouseLeaveEvent {
+             device: DeviceBitmask::from_index(pointer),
+         });
+@@ -259,7 +288,10 @@ impl OverlayBackend for DashFrontend {
+         self.push_event(&e);
+     }
+ 
+-    fn on_pointer(&mut self, _app: &mut AppState, hit: &PointerHit, pressed: bool) {
++    fn on_pointer(&mut self, app: &mut AppState, hit: &PointerHit, pressed: bool) {
++        if self.openhouse.pointer(app, hit, hit.uv * self.inner.layout.content_size, pressed) {
++            return;
++        }
+         let index = match hit.mode {
+             PointerMode::Left => MouseButtonIndex::Left,
+             PointerMode::Right => MouseButtonIndex::Right,
+diff --git a/wayvr/src/overlays/mod.rs b/wayvr/src/overlays/mod.rs
+index 6291012..ac9c0a5 100644
+--- a/wayvr/src/overlays/mod.rs
++++ b/wayvr/src/overlays/mod.rs
+@@ -4,6 +4,7 @@ pub mod dashboard;
+ pub mod drag_item;
+ pub mod edit;
+ pub mod keyboard;
++pub(crate) mod openhouse;
+ pub mod osd;
+ pub mod passthrough;
+ pub mod screen;
+diff --git a/wayvr/src/overlays/openhouse.rs b/wayvr/src/overlays/openhouse.rs
+new file mode 100644
+index 0000000..740484a
+--- /dev/null
++++ b/wayvr/src/overlays/openhouse.rs
+@@ -0,0 +1,275 @@
++use std::{env, path::PathBuf, time::{Duration, Instant}};
++
++use glam::Vec2;
++use wayvr_ipc::packet_client::{PositionMode, WvrProcessLaunchParams};
++use wgui::{drawing::Boundary, gfx::Scissor};
++
++use crate::{
++    backend::{input::{HoverResult, PointerHit}, wayvr::{process::{KillSignal, ProcessHandle}, window::WindowHandle}},
++    overlays::wayvr::WvrWindowBackend,
++    state::AppState,
++    subsystem::{hid::WheelDelta, input::InputFocus},
++    windowing::backend::{OverlayBackend, RenderResources, ShouldRender},
++};
++
++pub(crate) const EMBEDDED_WINDOW: &str = "wayvr.dashboard.openhouse";
++const START_TIMEOUT: Duration = Duration::from_secs(8);
++
++#[derive(Default)]
++pub struct EmbeddedOpenHouse {
++    launched: Option<(ProcessHandle, Instant)>,
++    window: Option<(WindowHandle, WvrWindowBackend)>,
++    placement: Option<Placement>,
++    focused: [bool; 2],
++    pressed: [Option<PointerHit>; 2],
++    failed: bool,
++}
++
++#[derive(Clone, Copy)]
++struct Placement {
++    image: Boundary,
++    clip: Boundary,
++    scale: f32,
++}
++
++impl Placement {
++    fn fit(container: Boundary, clip: Boundary, extent: Vec2) -> Option<Self> {
++        let scale = (container.size / extent).min_element();
++        if !scale.is_finite() || scale <= 0.0 {
++            return None;
++        }
++
++        let size = extent * scale;
++        let pos = container.center() - size / 2.0;
++        let clip_min = clip.pos.max(pos);
++        let clip_max = clip.bottom_right().min(pos + size);
++        if !clip_max.cmpgt(clip_min).all() {
++            return None;
++        }
++
++        Some(Self {
++            image: Boundary::from_pos_size(pos, size),
++            clip: Boundary::from_pos_size(clip_min, clip_max - clip_min),
++            scale,
++        })
++    }
++
++    fn map(&self, pos: Vec2) -> Option<Vec2> {
++        if pos.cmpge(self.clip.pos).all() && pos.cmplt(self.clip.bottom_right()).all() {
++            Some((pos - self.image.pos) / self.image.size)
++        } else {
++            None
++        }
++    }
++}
++
++fn executable() -> Option<PathBuf> {
++    let data = env::var_os("XDG_DATA_HOME")
++        .filter(|dir| !dir.is_empty())
++        .map(PathBuf::from)
++        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))?;
++    let path = data.join("openhouse/openhouse-overlay");
++    path.is_file().then_some(path)
++}
++
++impl EmbeddedOpenHouse {
++    pub fn update(&mut self, app: &mut AppState) -> (&'static str, bool) {
++        const STARTING: &str = "Starting OpenHouse…";
++        const FAILED: &str = "OpenHouse could not open. Reopen this tab to try again.";
++
++        if self.failed {
++            return (FAILED, false);
++        }
++        let Some(server) = app.wvr_server.as_mut() else {
++            return ("The WayVR app compositor is unavailable.", false);
++        };
++
++        let (process, launched_at) = if let Some(launched) = self.launched {
++            launched
++        } else {
++            let Some(path) = executable() else {
++                return ("Install the OpenHouse desktop app to use this tab.", false);
++            };
++            let params = WvrProcessLaunchParams {
++                name: "OpenHouse".into(),
++                argv: vec![path.to_string_lossy().into_owned()],
++                env: vec!["XDG_SESSION_TYPE=wayland".into()],
++                icon: None,
++                resolution: [1280, 800],
++                pos_mode: PositionMode::Anchor,
++                userdata: [(EMBEDDED_WINDOW.into(), String::new())].into(),
++            };
++            match server.launch_process(params) {
++                Ok(process) => {
++                    let launched = (process, Instant::now());
++                    self.launched = Some(launched);
++                    launched
++                }
++                Err(error) => {
++                    log::warn!("Could not launch OpenHouse inside Settings: {error:#}");
++                    self.failed = true;
++                    return (FAILED, false);
++                }
++            }
++        };
++
++        let window = server.wm.windows.iter()
++            .find(|(_, window)| window.process == process)
++            .map(|(handle, _)| handle);
++        let Some(handle) = window else {
++            if !server.processes.contains_key(process) || launched_at.elapsed() > START_TIMEOUT {
++                self.close(app);
++                self.failed = true;
++                return (FAILED, true);
++            }
++            return (STARTING, false);
++        };
++
++        if self.window.as_ref().is_none_or(|(current, _)| *current != handle) {
++            match WvrWindowBackend::new_embedded(app, handle) {
++                Ok(backend) => self.window = Some((handle, backend)),
++                Err(error) => {
++                    log::warn!("Could not attach the OpenHouse window: {error:#}");
++                    self.close(app);
++                    self.failed = true;
++                    return (FAILED, true);
++                }
++            }
++        }
++        let (_, backend) = self.window.as_mut().unwrap();
++        match backend.should_render(app) {
++            Ok(ShouldRender::Should) => ("", true),
++            Ok(ShouldRender::Can) if backend.client_extent().is_some() => ("", false),
++            Ok(_) => (STARTING, false),
++            Err(error) => {
++                log::warn!("Could not render OpenHouse inside Settings: {error:#}");
++                self.close(app);
++                self.failed = true;
++                (FAILED, true)
++            }
++        }
++    }
++
++    pub fn close(&mut self, app: &mut AppState) {
++        for pointer in 0..self.focused.len() {
++            self.release_pointer(app, pointer);
++        }
++        if let Some((process, _)) = self.launched
++            && let Some(server) = app.wvr_server.as_mut()
++        {
++            server.terminate_process(process, KillSignal::Term);
++        }
++        *self = Self::default();
++    }
++
++    pub fn render(
++        &mut self,
++        app: &mut AppState,
++        rdr: &mut RenderResources,
++        viewport: Option<(Boundary, Boundary)>,
++        pixel_scale: f32,
++        dashboard_extent: Vec2,
++    ) -> anyhow::Result<()> {
++        self.placement = None;
++        let (Some((container, clip)), Some((_, backend))) = (viewport, &self.window) else {
++            return Ok(());
++        };
++        let Some(extent) = backend.client_extent() else {
++            return Ok(());
++        };
++        let Some(placement) = Placement::fit(container, clip, Vec2::new(extent[0] as f32, extent[1] as f32)) else {
++            return Ok(());
++        };
++
++        let clip_min = (placement.clip.pos * pixel_scale).max(Vec2::ZERO).floor();
++        let clip_max = (placement.clip.bottom_right() * pixel_scale).min(dashboard_extent).ceil();
++        if !clip_max.cmpgt(clip_min).all() {
++            return Ok(());
++        }
++
++        self.placement = Some(placement);
++        backend.render_embedded(
++            app,
++            rdr,
++            dashboard_extent.to_array(),
++            placement.image.pos * pixel_scale,
++            placement.scale * pixel_scale,
++            Scissor::from_viewport((clip_max - clip_min).to_array(), clip_min.to_array()),
++        )
++    }
++
++    pub fn hover(&mut self, app: &mut AppState, hit: &PointerHit, pos: Vec2) -> Option<HoverResult> {
++        if let Some(hit) = self.map_hit(hit, pos) {
++            let (_, backend) = self.window.as_mut()?;
++            self.focused[hit.pointer] = true;
++            if self.pressed[hit.pointer].is_some() {
++                self.pressed[hit.pointer] = Some(hit);
++            }
++            return Some(backend.on_hover(app, &hit));
++        }
++        if self.pressed[hit.pointer].is_none() {
++            self.leave(app, hit.pointer);
++        }
++        None
++    }
++
++    pub fn leave(&mut self, app: &mut AppState, pointer: usize) {
++        if std::mem::take(&mut self.focused[pointer])
++            && let Some((_, backend)) = &mut self.window
++        {
++            backend.on_left(app, pointer);
++        }
++    }
++
++    pub fn pointer(&mut self, app: &mut AppState, hit: &PointerHit, pos: Vec2, pressed: bool) -> bool {
++        let mapped = self.map_hit(hit, pos);
++        if pressed && let Some(hit) = mapped && let Some((_, backend)) = &mut self.window {
++            app.hid_provider.set_input_focus(app.wvr_server.as_mut(), InputFocus::WayVR);
++            backend.on_pointer(app, &hit, true);
++            self.pressed[hit.pointer] = Some(hit);
++            return true;
++        }
++        if !pressed && let Some(old_hit) = self.pressed[hit.pointer].take() && let Some((_, backend)) = &mut self.window {
++            backend.on_pointer(app, &mapped.unwrap_or(old_hit), false);
++            if mapped.is_none() {
++                self.leave(app, hit.pointer);
++            }
++            return true;
++        }
++        false
++    }
++
++    pub fn scroll(&mut self, app: &mut AppState, hit: &PointerHit, pos: Vec2, delta: WheelDelta) -> bool {
++        if let Some(hit) = self.map_hit(hit, pos) && let Some((_, backend)) = &mut self.window {
++            backend.on_scroll(app, &hit, delta);
++            return true;
++        }
++        false
++    }
++
++    fn release_pointer(&mut self, app: &mut AppState, pointer: usize) {
++        if let Some(hit) = self.pressed[pointer].take() && let Some((_, backend)) = &mut self.window {
++            backend.on_pointer(app, &hit, false);
++        }
++        self.leave(app, pointer);
++    }
++
++    fn map_hit(&self, hit: &PointerHit, pos: Vec2) -> Option<PointerHit> {
++        Some(PointerHit { uv: self.placement?.map(pos)?, ..*hit })
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn fits_window_and_maps_only_visible_pixels() {
++        let area = Boundary::from_pos_size(Vec2::new(100., 50.), Vec2::new(600., 400.));
++        let clip = Boundary::from_pos_size(Vec2::new(100., 100.), Vec2::new(600., 300.));
++        let placement = Placement::fit(area, clip, Vec2::new(1280., 800.)).unwrap();
++        assert_eq!(placement.map(area.center()), Some(Vec2::splat(0.5)));
++        assert_eq!(placement.map(Vec2::new(400., 80.)), None);
++        assert_eq!(placement.map(Vec2::new(700., 250.)), None);
++    }
++}
+diff --git a/wayvr/src/overlays/wayvr.rs b/wayvr/src/overlays/wayvr.rs
+index 41cf64c..1a02809 100644
+--- a/wayvr/src/overlays/wayvr.rs
++++ b/wayvr/src/overlays/wayvr.rs
+@@ -222,6 +222,7 @@ pub fn create_wl_window_overlay(
+ pub struct WvrWindowBackend {
+     title: Arc<str>,
+     icon: Arc<str>,
++    embedded: bool,
+     pipeline: Option<ScreenPipeline>,
+     subsurface_pipeline_opaque: Arc<WGfxPipeline<Vert2Uv>>,
+     subsurface_pipeline_alpha: Arc<WGfxPipeline<Vert2Uv>>,
+@@ -256,6 +257,38 @@ pub struct WvrWindowBackend {
+ }
+ 
+ impl WvrWindowBackend {
++    pub(super) fn new_embedded(app: &mut AppState, window: WindowHandle) -> anyhow::Result<Self> {
++        let mut backend = Self::new("OpenHouse".into(), app, window, "".into(), (1.0, 1.0), false)?;
++        backend.embedded = true;
++        Ok(backend)
++    }
++
++    pub(super) fn client_extent(&self) -> Option<[u32; 2]> {
++        self.meta.map(|_| self.inner_extent).filter(|size| !size.contains(&0))
++    }
++
++    pub(super) fn render_embedded(
++        &self,
++        app: &mut AppState,
++        rdr: &mut RenderResources,
++        dashboard_extent: [f32; 2],
++        origin: glam::Vec2,
++        scale: f32,
++        scissor: Scissor,
++    ) -> anyhow::Result<()> {
++        for surface in self.surfaces.iter().chain(self.popups.iter()) {
++            let pos = origin + surface.pos * scale;
++            self.draw_surface(app, rdr, surface, dashboard_extent, [0.0; 2], pos, surface.size * scale, scissor)?;
++        }
++
++        if let Some(server) = app.wvr_server.as_mut() {
++            for surface in self.surfaces.iter().chain(self.popups.iter()) {
++                server.manager.state.send_frame_callbacks_for_surface_id(&surface.surface_id);
++            }
++        }
++        Ok(())
++    }
++
+     fn new(
+         title: Arc<str>,
+         app: &mut AppState,
+@@ -334,6 +367,7 @@ impl WvrWindowBackend {
+         Ok(Self {
+             title,
+             icon,
++            embedded: false,
+             pipeline: None,
+             window,
+             popups: Default::default(),
+@@ -551,20 +585,35 @@ impl WvrWindowBackend {
+         s: &RenderedSurface,
+     ) -> anyhow::Result<()> {
+         let meta = self.meta.as_ref().unwrap();
+-        let extentf = [meta.extent[0] as f32, meta.extent[1] as f32];
++        let extent = [meta.extent[0] as f32, meta.extent[1] as f32];
++        let offset = self.content_offset();
++        self.draw_surface(app, rdr, s, extent, offset, s.pos, s.size, Scissor::from_viewport(extent, offset))
++    }
+ 
++    #[allow(clippy::too_many_arguments)]
++    fn draw_surface(
++        &self,
++        app: &mut AppState,
++        rdr: &mut RenderResources,
++        s: &RenderedSurface,
++        extent: [f32; 2],
++        offset: [f32; 2],
++        pos: glam::Vec2,
++        size: glam::Vec2,
++        scissor: Scissor,
++    ) -> anyhow::Result<()> {
+         let buf_vert = app
+             .gfx
+             .empty_buffer(BufferUsage::TRANSFER_DST | BufferUsage::VERTEX_BUFFER, 4)?;
+ 
+         upload_quad_vertices_uv(
+             &buf_vert,
+-            extentf[0],
+-            extentf[1],
+-            s.pos.x,
+-            s.pos.y,
+-            s.size.x,
+-            s.size.y,
++            extent[0],
++            extent[1],
++            pos.x,
++            pos.y,
++            size.x,
++            size.y,
+             s.source_uv,
+         )?;
+ 
+@@ -576,15 +625,14 @@ impl WvrWindowBackend {
+ 
+         let set0 = pipeline.uniform_sampler(0, s.image.clone(), app.gfx.texture_filter())?;
+ 
+-        let offset = self.content_offset();
+         let pass = pipeline.create_pass(
+-            extentf,
++            extent,
+             offset,
+             buf_vert,
+             0..4,
+             0..1,
+             vec![set0],
+-            Scissor::from_viewport(extentf, offset),
++            scissor,
+         )?;
+ 
+         for buf in &mut rdr.cmd_bufs {
+@@ -662,7 +710,7 @@ impl OverlayBackend for WvrWindowBackend {
+             return Ok(ShouldRender::Unable);
+         };
+ 
+-        let server_side_decorations = app.wvr_server.as_ref().is_none_or(|wvr| {
++        let server_side_decorations = !self.embedded && app.wvr_server.as_ref().is_none_or(|wvr| {
+             wvr.manager
+                 .state
+                 .has_server_side_decorations(toplevel.wl_surface())
+@@ -671,7 +719,11 @@ impl OverlayBackend for WvrWindowBackend {
+         self.server_side_decorations = server_side_decorations;
+ 
+         let surface_id = toplevel.wl_surface().id();
+-        let surfaces = collect_rendered_surface_tree(toplevel.wl_surface());
++        let surfaces = if self.embedded {
++            collect_rendered_surface_tree_at(toplevel.wl_surface(), (0, 0).into(), true).into()
++        } else {
++            collect_rendered_surface_tree(toplevel.wl_surface())
++        };
+ 
+         let mut popup_roots = Vec::new();
+         let mut popup_trees = Vec::new();
+diff --git a/wayvr/src/state.rs b/wayvr/src/state.rs
+index 3d0ecea..86d4b95 100644
+--- a/wayvr/src/state.rs
++++ b/wayvr/src/state.rs
+@@ -48,6 +48,7 @@ pub struct AppState {
+     pub session: AppSession,
+     pub tasks: TaskContainer,
+     pub toast_queue: ToastQueue,
++    pub vr_screenshot: crate::subsystem::vr_screenshot::VrScreenshot,
+     pub osd: OsdState,
+ 
+     pub gfx: Arc<WGfx>,
+@@ -223,6 +224,7 @@ impl AppState {
+         let mut app_state = Self {
+             tasks,
+             toast_queue: ToastQueue::default(),
++            vr_screenshot: Default::default(),
+             osd: Default::default(),
+             gfx,
+             gfx_extras,
+@@ -291,6 +293,7 @@ impl AppState {
+     }
+ 
+     pub fn tick(&mut self) {
++        crate::subsystem::vr_screenshot::tick(self);
+         while self.executor.try_tick() {}
+         self.dbus.tick();
+ 
+diff --git a/wayvr/src/subsystem/hid/mod.rs b/wayvr/src/subsystem/hid/mod.rs
+index 9dafb61..efc36f7 100644
+--- a/wayvr/src/subsystem/hid/mod.rs
++++ b/wayvr/src/subsystem/hid/mod.rs
+@@ -16,7 +16,7 @@ pub mod provider;
+ #[cfg(feature = "x11")]
+ mod x11;
+ 
+-#[derive(Debug)]
++#[derive(Debug, Clone, Copy)]
+ pub struct WheelDelta {
+     pub x: f32,
+     pub y: f32,
+diff --git a/wayvr/src/subsystem/mod.rs b/wayvr/src/subsystem/mod.rs
+index 9ab0f62..905ce59 100644
+--- a/wayvr/src/subsystem/mod.rs
++++ b/wayvr/src/subsystem/mod.rs
+@@ -2,6 +2,7 @@ pub mod dbus;
+ pub mod hid;
+ pub mod input;
+ pub mod notifications;
++pub mod vr_screenshot;
+ 
+ pub mod clipboard;
+ pub mod stt;
+diff --git a/wayvr/src/subsystem/vr_screenshot.rs b/wayvr/src/subsystem/vr_screenshot.rs
+new file mode 100644
+index 0000000..6c0cbce
+--- /dev/null
++++ b/wayvr/src/subsystem/vr_screenshot.rs
+@@ -0,0 +1,175 @@
++use std::{
++    env, fs,
++    io::Read,
++    path::{Path, PathBuf},
++    process::{Command, Stdio},
++    sync::mpsc::{self, Receiver, TryRecvError},
++    thread,
++    time::{Duration, Instant},
++};
++
++use anyhow::{Context, bail, ensure};
++use wgui::i18n::Translation;
++use wlx_common::overlays::ToastTopic;
++
++use crate::{overlays::toast::Toast, state::AppState};
++
++#[derive(Default)]
++pub struct VrScreenshot {
++    deadline: Option<Instant>,
++    last_second: Option<u64>,
++    capture: Option<Receiver<anyhow::Result<(PathBuf, bool)>>>,
++}
++
++pub fn request(app: &mut AppState) {
++    if app.vr_screenshot.deadline.is_some() || app.vr_screenshot.capture.is_some() {
++        return;
++    }
++    app.vr_screenshot.deadline = Some(Instant::now() + Duration::from_secs(5));
++    app.vr_screenshot.last_second = None;
++    tick(app);
++}
++
++pub fn tick(app: &mut AppState) {
++    if let Some(deadline) = app.vr_screenshot.deadline {
++        let remaining = deadline.saturating_duration_since(Instant::now());
++        if remaining.is_zero() {
++            app.vr_screenshot.deadline = None;
++            let (send, receive) = mpsc::channel();
++            match thread::Builder::new().name("quest-screenshot".into()).spawn(move || {
++                let _ = send.send(capture());
++            }) {
++                Ok(_) => app.vr_screenshot.capture = Some(receive),
++                Err(error) => toast(app, ToastTopic::Error, format!("Could not start capture: {error}"), 4.0),
++            }
++        } else {
++            let seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0);
++            if app.vr_screenshot.last_second != Some(seconds) {
++                app.vr_screenshot.last_second = Some(seconds);
++                toast(app, ToastTopic::Priority, format!("Capturing in {seconds}"), 0.8);
++            }
++        }
++    }
++
++    let Some(receive) = &app.vr_screenshot.capture else {
++        return;
++    };
++    let result = match receive.try_recv() {
++        Ok(result) => result,
++        Err(TryRecvError::Empty) => return,
++        Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("The capture stopped unexpectedly")),
++    };
++    app.vr_screenshot.capture = None;
++    match result {
++        Ok((path, copied)) => toast(
++            app,
++            ToastTopic::System,
++            format!(
++                "{} {}",
++                if copied { "Copied and saved:" } else { "Saved (clipboard unavailable):" },
++                path.file_name().unwrap_or_default().to_string_lossy()
++            ),
++            4.0,
++        ),
++        Err(error) => {
++            log::warn!("Quest screenshot failed: {error:#}");
++            toast(app, ToastTopic::Error, error.to_string(), 5.0);
++        }
++    }
++}
++
++fn toast(app: &mut AppState, topic: ToastTopic, message: String, timeout: f32) {
++    Toast::new(
++        topic,
++        Some(Translation::from_raw_text("VR screenshot")),
++        Translation::from_raw_text(message),
++    )
++    .with_timeout(timeout)
++    .with_animate(false)
++    .with_sound(false)
++    .submit(app);
++}
++
++fn capture() -> anyhow::Result<(PathBuf, bool)> {
++    let home = PathBuf::from(env::var_os("HOME").context("Could not find your home directory")?);
++    let installed = home.join(".metavr/bin/metavr");
++    let program = if installed.is_file() { installed } else { PathBuf::from("metavr") };
++
++    let pictures = Command::new("xdg-user-dir")
++        .arg("PICTURES")
++        .output()
++        .ok()
++        .filter(|output| output.status.success())
++        .and_then(|output| String::from_utf8(output.stdout).ok())
++        .map(|path| PathBuf::from(path.trim()))
++        .filter(|path| path.is_absolute())
++        .unwrap_or_else(|| home.join("Pictures"));
++
++    let directory = pictures.join("VR Screenshots");
++    fs::create_dir_all(&directory).context("Could not create the VR Screenshots folder")?;
++    let filename = format!("Quest-{}.png", chrono::Local::now().format("%Y%m%d-%H%M%S-%3f"));
++    let destination = directory.join(&filename);
++    let temporary = directory.join(format!(".{filename}"));
++    let result = capture_png(&program, &temporary)
++        .and_then(|()| fs::rename(&temporary, &destination).context("Could not save the screenshot"));
++    if result.is_err() {
++        let _ = fs::remove_file(&temporary);
++    }
++    result?;
++    let copied = copy_to_clipboard(&destination)
++        .inspect_err(|error| log::warn!("Screenshot clipboard copy failed: {error:#}"))
++        .is_ok();
++    Ok((destination, copied))
++}
++
++/// Offers the PNG itself (not its path) as `image/png`. Both tools fork to keep serving the selection.
++fn copy_to_clipboard(png: &Path) -> anyhow::Result<()> {
++    let mut command = if env::var_os("WAYLAND_DISPLAY").is_some() {
++        let mut c = Command::new("wl-copy");
++        c.args(["--type", "image/png"]);
++        c
++    } else {
++        let mut c = Command::new("xclip");
++        c.args(["-selection", "clipboard", "-t", "image/png"]);
++        c
++    };
++    let status = command
++        .stdin(fs::File::open(png)?)
++        .stdout(Stdio::null())
++        .stderr(Stdio::null())
++        .status()
++        .context("Could not start wl-copy or xclip")?;
++    ensure!(status.success(), "Clipboard tool failed");
++    Ok(())
++}
++
++fn capture_png(program: &Path, output: &Path) -> anyhow::Result<()> {
++    let result = Command::new("timeout")
++        .args(["--kill-after=2s", "25s"])
++        .arg(program)
++        .args(["capture", "screenshot", "--method", "metacam", "--output"])
++        .arg(output)
++        .stdin(Stdio::null())
++        .output()
++        .context("Could not start Meta VR CLI")?;
++
++    if result.status.code() == Some(127) {
++        bail!("Install Meta VR CLI to capture the Quest view");
++    }
++    if !result.status.success() {
++        log::warn!("Meta VR CLI: {}", String::from_utf8_lossy(&result.stderr).trim());
++        bail!("Quest capture failed. Check the headset is awake and connected for debugging");
++    }
++
++    // An Android surface fallback can be blank in immersive mode.
++    let diagnostic = format!("{} {}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
++    ensure!(
++        !diagnostic.to_ascii_lowercase().contains("screencap"),
++        "Quest VR capture was unavailable. Try with WiVRn visible in the headset"
++    );
++    let mut signature = [0; 8];
++    fs::File::open(output).and_then(|mut file| file.read_exact(&mut signature))
++        .context("Quest capture returned no screenshot")?;
++    ensure!(&signature == b"\x89PNG\r\n\x1a\n", "Quest capture returned an invalid PNG");
++    Ok(())
++}
+diff --git a/wgui/src/components/tabs.rs b/wgui/src/components/tabs.rs
+index 066527d..5932171 100644
+--- a/wgui/src/components/tabs.rs
++++ b/wgui/src/components/tabs.rs
+@@ -7,7 +7,7 @@ use crate::{
+ 	},
+ 	event::CallbackDataCommon,
+ 	i18n::Translation,
+-	layout::WidgetPair,
++	layout::{WidgetID, WidgetPair},
+ 	widget::{ConstructEssentials, div::WidgetDiv, util::WLength},
+ };
+ use std::{cell::RefCell, rc::Rc};
+@@ -98,6 +98,12 @@ impl State {
+ }
+ 
+ impl ComponentTabs {
++	/// The button widget of a tab, so a caller can hide a tab that doesn't apply.
++	pub fn entry_widget(&self, name: &str) -> Option<WidgetID> {
++		let state = self.state.borrow();
++		state.mounted_entries.iter().find(|e| &*e.name == name).map(|e| e.button.base().id)
++	}
++
+ 	pub fn on_select(&self, callback: TabSelectCallback) {
+ 		self.state.borrow_mut().on_select = Some(callback);
+ 	}
+diff --git a/wgui/src/widget/custom_draw.rs b/wgui/src/widget/custom_draw.rs
+index 45d1a52..7c23b8c 100644
+--- a/wgui/src/widget/custom_draw.rs
++++ b/wgui/src/widget/custom_draw.rs
+@@ -13,6 +13,7 @@ use super::{WidgetObj, WidgetState};
+ pub struct CustomDrawArgs<'a> {
+ 	pub boundary: &'a drawing::Boundary,
+ 	pub transform: &'a stack::Transform,
++	pub clip: drawing::Boundary,
+ 	pub primitives: &'a mut Vec<drawing::RenderPrimitive>,
+ }
+ 
+@@ -45,6 +46,7 @@ impl WidgetObj for WidgetCustomDraw {
+ 			primitives: state.primitives,
+ 			boundary: &boundary,
+ 			transform: state.transform_stack.get(),
++			clip: state.scissor_stack.get().0,
+ 		});
+ 	}
+ 

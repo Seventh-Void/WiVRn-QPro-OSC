@@ -1,0 +1,6 @@
+# WayVR Pulsoid handover
+
+- **Setup.** In WayVR, open **Settings → FPS stats → Pulsoid heart rate**. Copy the Pulsoid widget’s Source URL, then select **Paste Pulsoid widget link**. Use **Show heart rate on watch** to toggle it independently of FPS stats.
+- **Behavior.** BPM appears under the date and disappears after 20 seconds without a fresh reading, or after 60 seconds at exactly the same BPM, and reappears when a changing reading arrives. The manual toggle always wins. Change `PULSOID_FLAT_SECONDS` in `wayvr-stats` to adjust the 60 seconds. The widget URL lives in `~/.config/wayvr-stats/pulsoid-widget-url` with mode `0600`. The optional dependencies are `python-websockets` and either `wl-clipboard` (Wayland) or `xclip` (X11).
+- **Installed here.** Built WayVR 26.12.0 with the existing patch stack and installed it at `~/.local/bin/wayvr`. WiVRn and the desktop launcher point to that copy. Restarted WayVR and confirmed the watch overlay and stats service are active. Backups are alongside the existing watch and WiVRn config files.
+- **Checked.** Pulsoid delivered a live sample. Tests covered URL validation, stale readings, toggling, and changing the saved link. The sample-BPM preview rendered in WayVR and was inspected before installation. The final in-headset check is pending.

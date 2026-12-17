@@ -79,6 +79,16 @@ The target is the headset's refresh rate (90 FPS at 90 Hz; frame budget 11.1 ms)
 
 The square stats button in the clock box (next to the edit button) hides the panel (its icon is then crossed out) and shows it again. The watch keeps its size: the buttons below move up and the space at the bottom stays empty. While hidden, `wayvr-stats` stops reading frame times and sensors and sends nothing; only the game and world time under the clock keep counting. A new WayVR always starts with the stats shown.
 
+### Pulsoid heart rate (optional)
+
+The watch can show your live Pulsoid BPM under the date. It stays visible when you hide the FPS stats and hides itself when there is no fresh reading, or the BPM has stayed exactly the same for 60 seconds (a sensor that is off or stuck), and returns on its own when readings change again. Turning **Show heart rate on watch** off keeps it hidden. It needs the Python `websockets` package (15 or later, `python-websockets` on Arch and CachyOS). The dashboard paste button uses `wl-paste` on Wayland (`wl-clipboard`) or `xclip` on X11.
+
+Copy your widget's **Source URL** from Pulsoid. In the patched WayVR dashboard, open **Settings → FPS stats → Pulsoid heart rate** and select **Paste Pulsoid widget link**. Use **Show heart rate on watch** to turn the readout on or off. Changes apply within two seconds and the dashboard keeps the link for next time. [Pulsoid widget settings](https://pulsoid.net/ui/configuration)
+
+On WayVR builds with no dashboard controls, save the URL as the only line in `~/.config/wayvr-stats/pulsoid-widget-url` (or under `$XDG_CONFIG_HOME` if set). Keep the file private because the link grants access to the widget. Set `"pulsoid_enabled": false` in `settings.json` to hide the readout.
+
+The white and purple watch themes include the label. If you use your own watch, include the updated `fpsvr-clock.xml` or copy the `fv_heart_rate` label from one of the supplied themes into your clock layout.
+
 ### VRCX (optional)
 
 The world time line comes from [VRCX](https://github.com/vrcx-team/VRCX), which logs every VRChat world you join. `wayvr-stats` reads VRCX's database (`~/.config/VRCX/VRCX.sqlite3`) read-only, every 5 s while VRChat is the focused game, and shows the newest world and how long ago you joined it (the same "time in current world" VRCX shows).
@@ -175,6 +185,7 @@ The patched WayVR (`wayvr-pkg`) is optional:
 
 - WayVR 26.8.0 can crash ("Wrong type to unwrap") when a screen share connects at once from a saved PipeWire token; [`screencast-status-crash.patch`](wayvr-pkg/screencast-status-crash.patch) fixes that.
 - [`fpsvr-settings-tab.patch`](wayvr-pkg/fpsvr-settings-tab.patch) adds **Settings → FPS stats**.
+- [`pulsoid-settings.patch`](wayvr-pkg/pulsoid-settings.patch) adds the heart rate toggle and widget-link paste button to **FPS stats**.
 - [`wivrn-device-strip.patch`](wayvr-pkg/wivrn-device-strip.patch) adds WiVRn device icons to the dashboard's bottom bar.
 - [`dashboard-where-you-look.patch`](wayvr-pkg/dashboard-where-you-look.patch) opens the dashboard where you are looking.
 - [`device-models.patch`](wayvr-pkg/device-models.patch) draws [3D controller and tracker models](../../README.md#3d-device-models).

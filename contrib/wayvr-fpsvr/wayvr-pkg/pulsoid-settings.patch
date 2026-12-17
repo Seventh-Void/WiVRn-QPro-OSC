@@ -1,0 +1,267 @@
+--- a/dash-frontend/src/tab/settings/tab_fpsvr.rs
++++ b/dash-frontend/src/tab/settings/tab_fpsvr.rs
+@@ -2,6 +2,8 @@
+ //! Everything is written straight to files that the `wayvr-stats` script re-reads every 2 s,
+ //! so changes apply live: ~/.config/wayvr-stats/settings.json, plus the master switch
+ //! "wayvr-stats" in ~/.config/wivrn/config.json (also set by the WiVRn dashboard).
++
++mod pulsoid;
+ 
+ use std::path::PathBuf;
+ 
+@@ -123,9 +125,16 @@
+ 	Ok(())
+ }
+ 
+-pub struct State {}
++pub struct State {
++	pulsoid: pulsoid::Controls,
++}
+ 
+ impl SettingsTab for State {
++	fn update(&mut self, par: &mut super::ViewUpdateParams, _extra: &super::UpdateExtra) -> anyhow::Result<()> {
++		self.pulsoid.update(par.layout);
++		Ok(())
++	}
++
+ 	fn context_menu_custom(
+ 		&mut self,
+ 		action: &DropdownAction,
+@@ -150,6 +159,7 @@
+ impl State {
+ 	pub fn mount(par: SettingsMountParams) -> anyhow::Result<State> {
+ 		let mut settings = read_object(&settings_path());
++		let pulsoid = pulsoid::Controls::mount(par.mp, par.id_parent, &settings)?;
+ 		// Graphs default to off for the script (stock WayVR can't show them for long);
+ 		// this tab only exists in the patched WayVR, so turn them on the first time it opens.
+ 		if !settings.contains_key("graphs") {
+@@ -158,9 +168,17 @@
+ 				s.insert("graphs".into(), Value::Bool(true));
+ 			});
+ 		}
+-		let enabled = read_object(&wivrn_config_path()).get("wayvr-stats").and_then(Value::as_bool) != Some(false);
+-
+-		let c = options_category(par.mp, par.id_parent, "APP_SETTINGS.FPS_STATS", "@/dashboard/barchart.svg")?;
++		let enabled = read_object(&wivrn_config_path())
++			.get("wayvr-stats")
++			.and_then(Value::as_bool)
++			!= Some(false);
++
++		let c = options_category(
++			par.mp,
++			par.id_parent,
++			"APP_SETTINGS.FPS_STATS",
++			"@/dashboard/barchart.svg",
++		)?;
+ 
+ 		checkbox(
+ 			par.mp,
+@@ -232,7 +250,12 @@
+ 			},
+ 		)?;
+ 
+-		let c2 = options_category(par.mp, par.id_parent, "APP_SETTINGS.FPS_STATS_SHOW", "@/dashboard/eye.svg")?;
++		let c2 = options_category(
++			par.mp,
++			par.id_parent,
++			"APP_SETTINGS.FPS_STATS_SHOW",
++			"@/dashboard/eye.svg",
++		)?;
+ 		for (key, text) in ELEMENTS {
+ 			checkbox(par.mp, c2, text, None, shown(&settings, key), move |on| {
+ 				update_file(settings_path(), move |s| {
+@@ -244,6 +267,6 @@
+ 			})?;
+ 		}
+ 
+-		Ok(State {})
+-	}
+-}
++		Ok(State { pulsoid })
++	}
++}
+--- /dev/null
++++ b/dash-frontend/src/tab/settings/tab_fpsvr/pulsoid.rs
+@@ -0,0 +1,172 @@
++use std::{
++	cell::Cell,
++	fs::{self, OpenOptions},
++	io::Write,
++	os::unix::fs::OpenOptionsExt,
++	process::Command,
++	rc::Rc,
++	sync::mpsc::{self, Receiver},
++};
++
++use serde_json::Value;
++use uuid::Uuid;
++use wgui::{
++	assets::AssetPathRef,
++	i18n::Translation,
++	layout::{Layout, WidgetID},
++	renderer_vk::text::TextStyle,
++	widget::label::{WidgetLabel, WidgetLabelParams},
++};
++
++use super::{MacroParams, checkbox, config_dir, horiz_cell, options_category, settings_path, update_file};
++use crate::util::wgui_simple::{CreateButtonParams, create_button};
++
++const WIDGET_URL_PREFIX: &str = "https://pulsoid.net/widget/view/";
++const SETTING: &str = "pulsoid_enabled";
++
++fn canonical_url(text: &str) -> Option<String> {
++	let id = text.trim().strip_prefix(WIDGET_URL_PREFIX)?.trim_end_matches('/');
++	if id.len() != 36 {
++		return None;
++	}
++	Some(format!("{WIDGET_URL_PREFIX}{}", Uuid::parse_str(id).ok()?))
++}
++
++fn clipboard_text() -> Option<String> {
++	for (display, command) in [
++		("WAYLAND_DISPLAY", &["wl-paste", "--no-newline"][..]),
++		("DISPLAY", &["xclip", "-selection", "clipboard", "-out"][..]),
++	] {
++		if std::env::var_os(display).is_some()
++			&& let Ok(output) = Command::new("timeout").arg("2s").args(command).output()
++			&& output.status.success()
++		{
++			return String::from_utf8(output.stdout).ok();
++		}
++	}
++	None
++}
++
++fn paste_widget() -> &'static str {
++	let Some(text) = clipboard_text() else {
++		return "Clipboard unavailable. Copy the Pulsoid link and try again.";
++	};
++	let Some(url) = canonical_url(&text) else {
++		return "Copy the widget’s Source URL from Pulsoid, then paste it here.";
++	};
++	let dir = config_dir().join("wayvr-stats");
++	let tmp = dir.join(format!(".pulsoid-{}.tmp", Uuid::new_v4()));
++	let result = (|| -> std::io::Result<()> {
++		fs::create_dir_all(&dir)?;
++		let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
++		writeln!(file, "{url}")?;
++		fs::rename(&tmp, dir.join("pulsoid-widget-url"))
++	})();
++	match result {
++		Ok(()) => "Widget link saved",
++		Err(_) => {
++			let _ = fs::remove_file(tmp);
++			"Could not save the widget link"
++		}
++	}
++}
++
++pub(super) struct Controls {
++	status: WidgetID,
++	result: Receiver<&'static str>,
++	busy: Rc<Cell<bool>>,
++}
++
++impl Controls {
++	pub(super) fn mount(
++		mp: &mut MacroParams,
++		parent: WidgetID,
++		settings: &serde_json::Map<String, Value>,
++	) -> anyhow::Result<Self> {
++		let section = options_category(mp, parent, "APP_SETTINGS.PULSOID", "@/dashboard/watch.svg")?;
++		checkbox(
++			mp,
++			section,
++			"Show heart rate on watch",
++			None,
++			settings.get(SETTING).and_then(Value::as_bool).unwrap_or(true),
++			|enabled| {
++				update_file(settings_path(), |settings| {
++					settings.insert(SETTING.into(), Value::Bool(enabled));
++				});
++			},
++		)?;
++
++		let existing = fs::read_to_string(config_dir().join("wayvr-stats/pulsoid-widget-url"))
++			.ok()
++			.and_then(|url| canonical_url(&url))
++			.is_some();
++		let text = if existing {
++			"Widget link saved"
++		} else {
++			"No widget link saved"
++		};
++		let status = WidgetLabel::create(
++			&mut mp.layout.state,
++			WidgetLabelParams {
++				content: Translation::from_raw_text(text),
++				style: TextStyle {
++					wrap: true,
++					..Default::default()
++				},
++				..Default::default()
++			},
++		);
++		let (status, _) = mp.layout.add_child(section, status, Default::default())?;
++
++		let (sender, result) = mpsc::channel();
++		let busy = Rc::new(Cell::new(false));
++		let row = horiz_cell(mp.layout, section)?;
++		create_button(CreateButtonParams {
++			id_parent: row,
++			layout: mp.layout,
++			content: Translation::from_raw_text("Paste Pulsoid widget link"),
++			icon_builtin: AssetPathRef::BuiltIn("dashboard/watch.svg"),
++			on_click: Rc::new({
++				let busy = busy.clone();
++				move |_, _| {
++					if !busy.replace(true) {
++						let sender = sender.clone();
++						std::thread::spawn(move || {
++							let _ = sender.send(paste_widget());
++						});
++					}
++					Ok(())
++				}
++			}),
++		})?;
++		Ok(Self {
++			status: status.id,
++			result,
++			busy,
++		})
++	}
++
++	pub(super) fn update(&mut self, layout: &mut Layout) {
++		if let Ok(text) = self.result.try_recv() {
++			self.busy.set(false);
++			let mut common = layout.common();
++			if let Some(mut label) = common.state.widgets.get_as::<WidgetLabel>(self.status) {
++				label.set_text(&mut common, Translation::from_raw_text(text));
++			}
++		}
++	}
++}
++
++#[cfg(test)]
++mod tests {
++	use super::{WIDGET_URL_PREFIX, canonical_url};
++
++	#[test]
++	fn accepts_only_pulsoid_widget_links() {
++		let url = format!("{WIDGET_URL_PREFIX}aabbccdd-1234-4321-8765-102030405060");
++		assert_eq!(canonical_url(&format!(" {url}/\n")), Some(url));
++		assert!(canonical_url("https://pulsoid.net/ui/configuration").is_none());
++		assert!(canonical_url("https://pulsoid.net.evil.test/widget/view/aabbccdd-1234-4321-8765-102030405060").is_none());
++	}
++}
+--- a/dash-frontend/assets/lang/en.json
++++ b/dash-frontend/assets/lang/en.json
+@@ -259,6 +259,7 @@
+ 		"TROUBLESHOOTING": "Troubleshooting",
+ 		"FPS_STATS": "FPS stats",
+ 		"FPS_STATS_SHOW": "FPS stats: show",
++		"PULSOID": "Pulsoid heart rate",
+ 		"UI_GRADIENT_INTENSITY": "UI Gradient intensity",
+ 		"UPRIGHT_SCREEN_FIX": "Upright screen fix",
+ 		"UPRIGHT_SCREEN_FIX_HELP": "Fixes upright screens on some desktops",
