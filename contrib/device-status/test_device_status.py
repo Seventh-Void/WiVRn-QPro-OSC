@@ -6,12 +6,17 @@ from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 import sys
 import tempfile
+from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
+sandbox = tempfile.TemporaryDirectory()
+os.environ["XDG_CONFIG_HOME"] = sandbox.name
 sys.dont_write_bytecode = True
 loader = SourceFileLoader("device_status", str(Path(__file__).with_name("wivrn-device-status")))
 d = module_from_spec(spec_from_loader(loader.name, loader))
 loader.exec_module(d)
+d.LIGHTHOUSE_RECORDS = Path(sandbox.name, "lighthouse")
+d.server_property = lambda _: None
 
 assert d.icon_args("Headset", "Quest Pro", 0) == ("QPRO", False)
 assert d.icon_args("Headset", "Quest 3", 0) == ("HMD", False)
@@ -111,8 +116,6 @@ d.subprocess.run = lambda *a, **k: type("Scan", (), {
     "stdout": b"Attached lighthouse receiver devices: 3\n\tA\n\tB\n\tC\n"})
 assert d.power_off({"LHR-A", "LHR-B", "LHR-C"}) == set()
 assert sorted(calls) == [b"A", b"B", b"C"], "no one-at-a-time retries when all answered"
-# a scratch settings location: do not change the user's pin choice
-d.QSettings.setPath(d.QSettings.Format.NativeFormat, d.QSettings.Scope.UserScope, tempfile.mkdtemp())
 window = d.DeviceWindow()
 assert window.pin_button.isChecked(), "pinned by default"
 assert window.windowFlags() & d.Qt.WindowType.WindowStaysOnTopHint
@@ -190,4 +193,99 @@ now[0] += 3
 d.remembered("LHR-0000000B", "On")  # still reporting while it shuts down
 now[0] += 10
 assert d.remembered("LHR-0000000B", "Offline") == "Offline", "we switched it off"
+
+with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"XDG_CONFIG_HOME": folder}):
+    steam_tracker = "LHR-0000000A"
+    manual_tracker = "LHR-0000000B"
+    added_tracker = "LHR-0000000C"
+    other_device = "LHR-0000000D"
+    records = Path(folder, "lighthouse")
+    record = records / steam_tracker.lower() / "config.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(d.json.dumps({
+        "device_serial_number": steam_tracker.lower(), "device_class": "generic_tracker",
+        "model_number": "Vive Tracker",
+    }))
+    config = {"port": 9760, d.HOTPLUG_TRACKERS: [manual_tracker.lower()], d.HOTPLUG_EXCLUDE: [other_device]}
+    with patch.object(d, "LIGHTHOUSE_RECORDS", records), patch.object(d, "server_property", return_value=None):
+        d.save_tracker_config(config, live=False)
+        window = d.DeviceWindow()
+        assert {row[0] for row in window.device_rows} == {steam_tracker, manual_tracker}
+        assert all(row[2] == "Offline" for row in window.device_rows)
+        window.open_tracker_settings()
+        dialog = window.findChild(d.TrackerSettings)
+        dialog.rows[steam_tracker][0].setChecked(False)
+        dialog.rows[steam_tracker][1].setChecked(False)
+        dialog.serial_input.setText("wrong")
+        dialog.add_serial()
+        assert len(dialog.rows) == 2
+        dialog.serial_input.setText(manual_tracker)
+        dialog.add_serial()
+        assert len(dialog.rows) == 2
+        dialog.serial_input.setText(f" {added_tracker.lower()} ")
+        dialog.add_serial()
+        assert dialog.rows[added_tracker][1].isChecked()
+        dialog.save()
+        saved = d.json.loads(d.config_path().read_text())
+        assert saved == {
+            "port": 9760, d.HOTPLUG_TRACKERS: [manual_tracker.lower(), added_tracker],
+            d.HOTPLUG_EXCLUDE: [other_device, steam_tracker],
+        }
+        window = d.DeviceWindow()
+        target = (steam_tracker, "Vive Tracker")
+        window.render("Headset connected", [(*target, "Tracking")], {target: steam_tracker})
+        assert {row[0] for row in window.device_rows} == {manual_tracker, added_tracker}
+        assert window.power_targets == {target: steam_tracker}, "hide only affects the display"
+
+jobs = []
+shutdown_calls = []
+
+
+class DeferredThread:
+    def __init__(self, target, daemon):
+        self.target = target
+
+    def start(self):
+        jobs.append(self.target)
+
+
+def capture_device_power(targets):
+    shutdown_calls.append(targets)
+    return set()
+
+
+def capture_server_stop():
+    shutdown_calls.append("stop server")
+
+
+with patch.object(d, "Thread", DeferredThread), patch.object(d, "power_off", capture_device_power), \
+        patch.object(d, "stop_server", capture_server_stop), patch.object(d, "ask_to_quit") as close_dashboard:
+    close_button = window.findChild(d.QToolButton, "closeButton")
+    window.show()
+    close_button.click()
+    assert window.isVisible(), "keep status open while shutdown is running"
+    jobs.pop(0)()
+    assert shutdown_calls == [{steam_tracker}, "stop server"]
+    assert not window.isVisible()
+    close_dashboard.assert_called_once()
+    window = d.DeviceWindow()
+    window.show()
+    menu_button = window.findChild(d.QToolButton, "menuButton")
+    menu_button.menu().actions()[-1].trigger()
+    jobs.pop(0)()
+    assert shutdown_calls[-2:] == [set(), "stop server"], "the server stops even without power targets"
+    assert not window.isVisible()
+
+with patch.object(d, "Thread", DeferredThread), patch.object(d, "power_off", return_value={steam_tracker}), \
+        patch.object(d, "stop_server", return_value="Timed out") as stop_server, \
+        patch.object(d, "ask_to_quit") as close_dashboard, patch.object(d.QMessageBox, "warning") as warning:
+    window = d.DeviceWindow()
+    window.show()
+    window.close()
+    jobs.pop(0)()
+    stop_server.assert_called_once()
+    close_dashboard.assert_not_called()
+    assert "Timed out" in warning.call_args.args[2]
+    assert window.isVisible() and not window.closing, "leave status open to retry"
+
 print("ok")

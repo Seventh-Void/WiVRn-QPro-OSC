@@ -16,14 +16,21 @@ from time import monotonic, time
 from pathlib import Path
 from threading import Event, Thread
 
-from PyQt6.QtCore import QPointF, QSize, QBuffer, QEvent, QIODevice, QLockFile, QObject, QRectF, QSettings, QStandardPaths, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPointF, QSize, QBuffer, QEvent, QIODevice, QLockFile, QObject, QRectF, QSaveFile, QSettings, QStandardPaths, Qt, QTimer, pyqtSignal
 from PyQt6.QtDBus import QDBusConnection, QDBusMessage, QDBusVariant
 from PyQt6.QtGui import QPainterPathStroker, QTransform, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
-from PyQt6.QtWidgets import QApplication, QLabel, QHBoxLayout, QMenu, QMessageBox, QScrollArea, QToolButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QApplication, QCheckBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout,
+    QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget,
+)
 
 
 SERVICE = "io.github.wivrn.Server"
+SERVER_PATH = "/io/github/wivrn/Server"
+PROPERTIES = "org.freedesktop.DBus.Properties"
+HOTPLUG_TRACKERS = "lh-hotplug-trackers"
+HOTPLUG_EXCLUDE = "lh-hotplug-exclude"
 # on, but not (known to be) tracking
 PULSING = ("Connected", "Detected", "Idle", "Searching")
 # A device that was on and stops reporting may only be out of reach: pulse this long before greying it.
@@ -36,6 +43,7 @@ TRACKING_ORIGIN_PROPERTY = 2
 STEAMVR = Path.home() / ".local/share/Steam/steamapps/common/SteamVR"
 LIGHTHOUSE_CONSOLE = STEAMVR / "tools/lighthouse/bin/linux64/lighthouse_console"
 DATABASE = Path.home() / ".local/share/Steam/config/lighthouse/lighthousedb.json"
+LIGHTHOUSE_RECORDS = Path.home() / ".steam/root/config/lighthouse"
 
 
 class Runtime:
@@ -262,15 +270,127 @@ def power_off(targets):
 
 
 def server_property(name):
-    message = QDBusMessage.createMethodCall(
-        SERVICE, "/io/github/wivrn/Server", "org.freedesktop.DBus.Properties", "Get"
-    )
+    message = QDBusMessage.createMethodCall(SERVICE, SERVER_PATH, PROPERTIES, "Get")
     message.setArguments([SERVICE, name])
     reply = QDBusConnection.sessionBus().call(message, timeout=450)
     if reply.type() == QDBusMessage.MessageType.ErrorMessage:
         return None
     value = reply.arguments()[0]
     return value.variant() if isinstance(value, QDBusVariant) else value
+
+
+def stop_server():
+    bus = QDBusConnection.sessionBus()
+    owner = QDBusMessage.createMethodCall(
+        "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner")
+    owner.setArguments([SERVICE])
+    quit_server = QDBusMessage.createMethodCall(SERVICE, SERVER_PATH, SERVICE, "Quit")
+    quit_server.setAutoStartService(False)
+    sent_quit = False
+    deadline = monotonic() + 15
+    pause = Event()
+    error = "WiVRn is still running."
+    while monotonic() < deadline:
+        reply = bus.call(owner, timeout=1000)
+        if reply.type() == QDBusMessage.MessageType.ErrorMessage:
+            return reply.errorMessage() or "Could not reach the session bus."
+        if not reply.arguments()[0]:
+            return None
+        if not sent_quit:
+            reply = bus.call(quit_server, timeout=1000)
+            if reply.type() == QDBusMessage.MessageType.ReplyMessage:
+                sent_quit = True
+            else:
+                error = reply.errorMessage() or error
+        pause.wait(0.2)
+    return error
+
+
+def config_path():
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "wivrn/config.json"
+
+
+def tracker_config():
+    live = server_property("JsonConfiguration")
+    try:
+        data = json.loads(live) if live is not None else json.loads(config_path().read_text())
+    except FileNotFoundError:
+        data = {}
+    if not isinstance(data, dict):
+        raise ValueError("The WiVRn configuration must contain a JSON object.")
+    for key in (HOTPLUG_TRACKERS, HOTPLUG_EXCLUDE):
+        values = data.get(key, [])
+        if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+            raise ValueError(f"{key} must be a list of serial numbers.")
+    return data, live is not None
+
+
+def save_tracker_config(config, live):
+    data = json.dumps(config, indent=2) + "\n"
+    if live:
+        message = QDBusMessage.createMethodCall(SERVICE, SERVER_PATH, PROPERTIES, "Set")
+        message.setArguments([SERVICE, "JsonConfiguration", QDBusVariant(data)])
+        reply = QDBusConnection.sessionBus().call(message, timeout=2000)
+        if reply.type() == QDBusMessage.MessageType.ErrorMessage:
+            raise OSError(reply.errorMessage())
+        return
+    path = config_path().resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    file = QSaveFile(str(path))
+    if not file.open(QIODevice.OpenModeFlag.WriteOnly):
+        raise OSError(file.errorString())
+    encoded = data.encode()
+    if file.write(encoded) != len(encoded) or not file.commit():
+        raise OSError(file.errorString())
+
+
+def lighthouse_serial(text):
+    serial = text.strip().upper()
+    return serial if re.fullmatch(r"LHR-[0-9A-F]{8}", serial) else None
+
+
+def steamvr_trackers():
+    trackers = {}
+    for path in sorted(LIGHTHOUSE_RECORDS.glob("*/config.json")):
+        try:
+            device = json.loads(path.read_text())
+            if device.get("device_class") == "generic_tracker":
+                serial = lighthouse_serial(device["device_serial_number"])
+                name = device.get("model_number", "Lighthouse tracker")
+                if serial:
+                    trackers[serial] = name if isinstance(name, str) and name else "Lighthouse tracker"
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            continue
+    return trackers
+
+
+def tracker_id(kind, name):
+    if kind != "Tracker" and icon_args(kind, name)[0] == "T":
+        return lighthouse_serial(kind) or kind
+    return None
+
+
+def reserved_trackers(config, known):
+    extras = {lighthouse_serial(value) for value in config.get(HOTPLUG_TRACKERS, [])}
+    excluded = {lighthouse_serial(value) for value in config.get(HOTPLUG_EXCLUDE, [])}
+    return (known.keys() | (extras - {None})) - excluded
+
+
+def update_reservations(config, known, changes):
+    extras = config.get(HOTPLUG_TRACKERS, []).copy()
+    excluded = config.get(HOTPLUG_EXCLUDE, []).copy()
+    for serial, reserve in changes.items():
+        if reserve:
+            excluded = [value for value in excluded if lighthouse_serial(value) != serial]
+            if serial not in known and not any(lighthouse_serial(value) == serial for value in extras):
+                extras.append(serial)
+        else:
+            extras = [value for value in extras if lighthouse_serial(value) != serial]
+            if serial in known and not any(lighthouse_serial(value) == serial for value in excluded):
+                excluded.append(serial)
+    for key, values in ((HOTPLUG_TRACKERS, extras), (HOTPLUG_EXCLUDE, excluded)):
+        if values != config.get(key, []):
+            config[key] = values
 
 
 def resting(serial):
@@ -329,9 +449,8 @@ def network_latency(port):
 
 
 def server_port():
-    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "wivrn/config.json"
     try:
-        return int(json.loads(config.read_text())["port"])
+        return int(json.loads(config_path().read_text())["port"])
     except (OSError, ValueError, KeyError, TypeError):
         return 9757
 
@@ -681,8 +800,142 @@ class FrameTimePanel(QWidget):
             self.label.setToolTip("")
 
 
+class TrackerSettings(QDialog):
+    def __init__(self, window, config, known):
+        super().__init__(window)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.device_window = window
+        self.known = known
+        self.reserved = reserved_trackers(config, known)
+        self.rows = {}
+        self.setWindowTitle("Tracker Settings")
+        self.resize(455, 355)
+        self.setStyleSheet("""
+            QLineEdit, QPushButton { background: #222137; border: 1px solid #504765;
+                                     border-radius: 4px; padding: 6px 10px; }
+            QPushButton:hover, QPushButton:focus { background: #39334e; }
+            QLineEdit:focus { border-color: #9987cf; }
+            QScrollBar:vertical { background: #161626; width: 6px; }
+            QScrollBar::handle:vertical { background: #685a87; border-radius: 3px; min-height: 18px; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+            QLabel#trackerMessage { color: #bab4d0; }
+        """)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(8)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        self.grid = QGridLayout(content)
+        self.grid.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.grid.setColumnStretch(0, 1)
+        self.grid.addWidget(QLabel("Tracker"), 0, 0)
+        self.grid.addWidget(QLabel("Show"), 0, 1)
+        self.grid.addWidget(QLabel("Reserve at startup"), 0, 2)
+        self.empty = QLabel("No trackers found yet.")
+        self.grid.addWidget(self.empty, 1, 0, 1, 3)
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
+        for serial in sorted(known.keys() | self.reserved):
+            self.add_row(serial, known.get(serial, "Lighthouse tracker"))
+        self.add_live_trackers(window.snapshot[1])
+
+        entry = QHBoxLayout()
+        self.serial_input = QLineEdit()
+        self.serial_input.setAccessibleName("Tracker serial number")
+        self.serial_input.setPlaceholderText("LHR-1234ABCD")
+        self.serial_input.returnPressed.connect(self.add_serial)
+        self.serial_input.textChanged.connect(lambda: self.message.clear())
+        entry.addWidget(self.serial_input, 1)
+        add_button = QPushButton("Add tracker")
+        add_button.setAutoDefault(False)
+        add_button.clicked.connect(self.add_serial)
+        entry.addWidget(add_button)
+        layout.addLayout(entry)
+        hint = QLabel("SteamVR trackers are listed automatically. You can also power on a tracker to find its serial here.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        note = QLabel("Startup changes apply when WiVRn starts a new headset session.")
+        note.setWordWrap(True)
+        note.setObjectName("trackerMessage")
+        layout.addWidget(note)
+        self.message = QLabel()
+        self.message.setObjectName("trackerMessage")
+        self.message.setWordWrap(True)
+        layout.addWidget(self.message)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setAutoDefault(False)
+        buttons.accepted.connect(self.save)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def add_row(self, serial, name, reserve=False):
+        self.empty.hide()
+        row = len(self.rows) + 2
+        label = QLabel(f"{name}\n{serial}")
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        show = QCheckBox()
+        show.setAccessibleName(f"Show {serial} in Device Status")
+        show.setChecked(serial not in self.device_window.hidden_trackers)
+        startup = QCheckBox()
+        startup.setAccessibleName(f"Reserve {serial} at startup")
+        startup.setEnabled(lighthouse_serial(serial) is not None)
+        startup.setChecked(reserve or serial in self.reserved)
+        self.grid.addWidget(label, row, 0)
+        self.grid.addWidget(show, row, 1, Qt.AlignmentFlag.AlignHCenter)
+        self.grid.addWidget(startup, row, 2, Qt.AlignmentFlag.AlignHCenter)
+        self.rows[serial] = show, startup
+
+    def add_live_trackers(self, devices):
+        for kind, name, _ in devices:
+            serial = tracker_id(kind, name)
+            if serial and serial not in self.rows:
+                self.add_row(serial, name)
+
+    def add_serial(self):
+        serial = lighthouse_serial(self.serial_input.text())
+        if not serial:
+            self.message.setText("Enter LHR- followed by eight digits or letters A–F.")
+            self.serial_input.setFocus()
+            return
+        if serial in self.rows:
+            self.message.setText(f"{serial} is already listed.")
+            self.rows[serial][1].setFocus()
+            return
+        self.add_row(serial, "Lighthouse tracker", reserve=True)
+        self.serial_input.clear()
+        self.message.setText(f"{serial} added. Select Save to keep it.")
+
+    def save(self):
+        changes = {
+            serial: startup.isChecked() for serial, (_, startup) in self.rows.items()
+            if startup.isEnabled() and startup.isChecked() != (serial in self.reserved)
+        }
+        if changes:
+            try:
+                config, live = tracker_config()
+                update_reservations(config, self.known, changes)
+                save_tracker_config(config, live)
+            except (OSError, ValueError) as error:
+                self.message.setText(f"Could not save startup settings. {error}")
+                return
+            self.device_window.reserved = reserved_trackers(config, self.known)
+        hidden = self.device_window.hidden_trackers.copy()
+        for serial, (show, _) in self.rows.items():
+            if show.isChecked():
+                hidden.discard(serial)
+            else:
+                hidden.add(serial)
+        self.device_window.hidden_trackers = hidden
+        self.device_window.settings.setValue("hiddenTrackers", sorted(hidden))
+        self.device_window.render(*self.device_window.snapshot)
+        self.accept()
+
+
 class DeviceWindow(QWidget):
-    shutdown_finished = pyqtSignal(object)
+    shutdown_finished = pyqtSignal(object, object)
     single_finished = pyqtSignal(object)
 
     def __init__(self):
@@ -691,12 +944,21 @@ class DeviceWindow(QWidget):
         self.busy = False
         self.single_finished.connect(self.finish_single)
         self.device_rows = []
+        self.snapshot = ("Checking WiVRn…", [], {}, None)
         self.closing = False
+        self.shutdown_complete = False
         self.breathing_icons = []
         self.breathing_timer = QTimer(self)
         self.breathing_timer.setInterval(40)
         self.breathing_timer.timeout.connect(self.animate_tracking)
         self.settings = QSettings("WiVRn", "Device Status")
+        self.hidden_trackers = set(self.settings.value("hiddenTrackers", [], type=list))
+        self.known_trackers = steamvr_trackers()
+        try:
+            config, _ = tracker_config()
+        except (OSError, ValueError):
+            config = {}
+        self.reserved = reserved_trackers(config, self.known_trackers)
         self.shutdown_finished.connect(self.finish_shutdown)
         self.setWindowTitle("WiVRn Device Status")
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
@@ -733,12 +995,13 @@ class DeviceWindow(QWidget):
         menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(menu_button)
         menu.addAction("Open WiVRn dashboard", self.open_dashboard)
+        menu.addAction("Tracker Settings…", self.open_tracker_settings)
         menu.addAction("Copy device status", self.copy_device_status)
         frame_time_action = menu.addAction("Show frame time")
         frame_time_action.setCheckable(True)
         frame_time_action.setChecked(self.settings.value("showFrameTime", False, type=bool))
         menu.addSeparator()
-        menu.addAction("Power off devices and close", self.close)
+        menu.addAction("Power off devices and close WiVRn", self.close)
         menu_button.setMenu(menu)
         heading.addWidget(menu_button)
         logo = QLabel()
@@ -764,8 +1027,8 @@ class DeviceWindow(QWidget):
         close_button = QToolButton()
         close_button.setObjectName("closeButton")
         close_button.setIcon(header_icon("close"))
-        close_button.setToolTip("Power off devices and close")
-        close_button.setAccessibleName("Power off devices and close")
+        close_button.setToolTip("Power off devices and close WiVRn")
+        close_button.setAccessibleName("Power off devices and close WiVRn")
         close_button.clicked.connect(self.close)
         heading.addWidget(close_button)
         for button in (menu_button, self.pin_button, minimise_button, close_button):
@@ -808,6 +1071,7 @@ class DeviceWindow(QWidget):
         layout.addWidget(self.frame_times)
         frame_time_action.toggled.connect(self.show_frame_time)
         self.show_frame_time(frame_time_action.isChecked())
+        self.render(*self.snapshot)
 
     def pin(self, on):
         self.settings.setValue("pinned", on)
@@ -865,31 +1129,62 @@ class DeviceWindow(QWidget):
         super().mousePressEvent(event)
 
     def open_dashboard(self):
-        subprocess.Popen(["wivrn-dashboard"], start_new_session=True)
+        dashboard = Path(__file__).resolve().with_name("wivrn-dashboard")
+        subprocess.Popen([dashboard if dashboard.is_file() else "wivrn-dashboard"], start_new_session=True)
+
+    def open_tracker_settings(self):
+        try:
+            config, _ = tracker_config()
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Tracker Settings", f"Could not read the WiVRn configuration. {error}")
+            return
+        self.known_trackers = steamvr_trackers()
+        self.reserved = reserved_trackers(config, self.known_trackers)
+        self.render(*self.snapshot)
+        TrackerSettings(self, config, self.known_trackers).open()
 
     def copy_device_status(self):
         QApplication.clipboard().setText("\n".join(f"{name}: {status}" for _, name, status in self.device_rows))
 
     def closeEvent(self, event):
-        if self.busy:
-            # one lighthouse_console at a time
-            event.ignore()
-            return
-        if not self.power_targets:
+        if self.shutdown_complete:
             event.accept()
             return
         event.ignore()
         if self.closing:
             return
         self.closing = True
-        self.session.setText("Powering off devices…")
-        targets = set(self.power_targets.values())
-        Thread(target=lambda: self.shutdown_finished.emit(power_off(targets)), daemon=True).start()
+        self.setEnabled(False)
+        if not self.busy:
+            self.start_shutdown()
 
-    def finish_shutdown(self, remaining):
+    def start_shutdown(self, already_off=None):
+        targets = set(self.power_targets.values())
+        targets.discard(already_off)
+        self.session.setText("Powering off devices and stopping WiVRn…" if targets else "Stopping WiVRn…")
+
+        def shutdown():
+            remaining = power_off(targets)
+            self.shutdown_finished.emit(remaining, stop_server())
+
+        Thread(target=shutdown, daemon=True).start()
+
+    def finish_shutdown(self, remaining, error):
+        warnings = []
         if remaining:
-            QMessageBox.warning(self, "WiVRn device power", "Could not send a power-off command to:\n" + "\n".join(sorted(remaining)))
-        self.power_targets = {}
+            warnings.append("Could not power off these devices:\n" + "\n".join(sorted(remaining)))
+        if error:
+            warnings.append(f"Could not stop the WiVRn server. {error}")
+        else:
+            ask_to_quit(runtime_endpoint("wivrn-dashboard-quit"))
+        self.setEnabled(True)
+        if warnings:
+            QMessageBox.warning(self, "Close WiVRn", "\n\n".join(warnings))
+        if error:
+            self.closing = False
+            self.render(*self.snapshot)
+            return
+        self.shutdown_complete = True
         self.close()
 
     def device_menu(self, serial, name, position):
@@ -903,16 +1198,29 @@ class DeviceWindow(QWidget):
         if self.busy or self.closing:
             return
         self.busy = True
+        self.single_target = serial
         self.session.setText("Powering off…")
         Thread(target=lambda: self.single_finished.emit(power_off({serial})), daemon=True).start()
 
     def finish_single(self, remaining):
         self.busy = False
+        if self.closing:
+            self.start_shutdown(already_off=None if remaining else self.single_target)
+            return
         self.session.setText("Could not turn it off" if remaining else "Turned off")
 
     def render(self, state, devices, targets=None, link=None):
+        self.snapshot = (state, devices, targets, link)
         targets = targets or {}
-        self.device_rows = sorted(devices, key=device_order)
+        live = {tracker_id(kind, name) for kind, name, _ in devices}
+        offline = [(serial, self.known_trackers.get(serial, "Lighthouse tracker"), "Offline")
+                   for serial in self.reserved - live]
+        self.device_rows = sorted(
+            (row for row in [*devices, *offline] if tracker_id(*row[:2]) not in self.hidden_trackers),
+            key=device_order,
+        )
+        if dialog := self.findChild(TrackerSettings):
+            dialog.add_live_trackers(devices)
         if not self.closing:
             self.power_targets = targets
             self.state = state
@@ -920,7 +1228,7 @@ class DeviceWindow(QWidget):
         self.breathing_icons.clear()
         while self.strip.count():
             self.strip.takeAt(0).widget().deleteLater()
-        if not devices:
+        if not self.device_rows:
             self.strip.addWidget(QLabel("No devices available"))
 
         trackers = stations = 0
@@ -1084,6 +1392,10 @@ def stream_wayvr_strip(app):
     return app.exec()
 
 
+def runtime_endpoint(name):
+    return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.RuntimeLocation) + "/" + name
+
+
 def ask_to_quit(endpoint):
     running = QLocalSocket()
     running.connectToServer(endpoint)
@@ -1114,8 +1426,7 @@ def main():
     app.setApplicationName("WiVRn Device Status")
     app.setDesktopFileName("io.github.wivrn.DeviceStatus")
     app.setWindowIcon(wivrn_logo())
-    window = DeviceWindow()
-    endpoint = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.RuntimeLocation) + "/wivrn-device-status"
+    endpoint = runtime_endpoint("wivrn-device-status")
     if sys.argv[1:] == ["--quit"]:
         ask_to_quit(endpoint)
         return 0
@@ -1131,12 +1442,16 @@ def main():
     if not server.listen(endpoint):
         return 1
 
+    window = DeviceWindow()
+
     def activate_window():
         while server.hasPendingConnections():
             connection = server.nextPendingConnection()
             if wants_quit(connection):
-                # exit, not quit: closing the window would power the devices off
-                app.exit(0)
+                connection.deleteLater()
+                if not window.closing:
+                    # The dashboard is already handling shutdown.
+                    app.exit(0)
                 return
             connection.deleteLater()
         window.showNormal()

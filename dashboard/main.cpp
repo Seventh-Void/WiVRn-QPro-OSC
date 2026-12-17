@@ -26,7 +26,8 @@ int main(int argc, char * argv[])
 	app.setOrganizationName(QStringLiteral("wivrn"));
 
 	// Only one dashboard (and tray icon): starting it again shows the running one.
-	const QString endpoint = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/wivrn-dashboard";
+	const QString runtime_dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+	const QString endpoint = runtime_dir + "/wivrn-dashboard";
 	QLockFile lock(endpoint + ".lock");
 	lock.setStaleLockTime(0); // held for the whole run, only a dead owner makes it stale
 	if (not lock.tryLock() and lock.error() == QLockFile::LockFailedError)
@@ -95,6 +96,22 @@ int main(int argc, char * argv[])
 			window->requestActivate();
 		}
 	});
+
+	// Device Status requests this only after the server has stopped.
+	const QString quit_endpoint = runtime_dir + "/wivrn-dashboard-quit";
+	QLocalServer quit_listener;
+	quit_listener.setSocketOptions(QLocalServer::UserAccessOption);
+	QLocalServer::removeServer(quit_endpoint);
+	QObject::connect(&quit_listener, &QLocalServer::newConnection, &app, [&]() {
+		while (quit_listener.hasPendingConnections())
+		{
+			auto socket = quit_listener.nextPendingConnection();
+			if ((socket->bytesAvailable() or socket->waitForReadyRead(200)) and socket->readAll() == "quit")
+				app.exit(0);
+			socket->deleteLater();
+		}
+	});
+	quit_listener.listen(quit_endpoint);
 
 	return app.exec();
 }
